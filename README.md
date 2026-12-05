@@ -1,4 +1,4 @@
-# PingChat — native Android app (v3.0.0, Supabase)
+# PingChat — native Android app (v3.2.5, Supabase)
 
 A real native Android app for PingChat, written in **Kotlin + Jetpack Compose
 (Material 3)**. Since v3.0.0 the Android app runs on **Supabase** (Auth +
@@ -14,7 +14,7 @@ Auth is separate; old Firebase users, friends and chats do NOT carry over).
 - Package: `com.mdhasibulislam.pingchat`
 - minSdk 24, targetSdk 37, AGP 9.1.1, Gradle 9.3.1, JVM 17
 
-## What works in v3.0.0
+## What works in v3.2.5
 
 - **Login / register with email OR username** (username availability check,
   forgot password) and **Continue with Google** (Google provider enabled in
@@ -25,10 +25,14 @@ Auth is separate; old Firebase users, friends and chats do NOT carry over).
 - **1-to-1 text messaging** — realtime delivery, replies, reactions (6 emojis),
   copy, delete for me / for everyone, clear chat, long-press menu
   (press and hold a message ~half a second).
-- **View-once photo + voice** — photos (gallery only, no video sending) and
-  voice messages (max 120s) are deleted from the database + Storage after
-  the recipient views/listens once. Photo/voice work on the free tier —
-  Supabase Storage needs no card.
+- **Photo + voice messages** — photos (gallery only, no video sending) and
+  voice messages (max 120s) stay in the chat like normal messages and are
+  permanently deleted 7 days after they were sent (server cleanup). Photo/
+  voice work on the free tier — Supabase Storage needs no card. (View-once
+  was removed in v3.1.0.) Since the 2026-12-05 security fix the media
+  buckets are private: reads use short-lived signed URLs (see
+  `data/MediaUrls.kt`), so app versions <= 3.2.5 lose media display until
+  they update.
 - **Read ticks, 3 states** — sent = single tick, delivered = double tick
   (sticky once the other person is online), seen = tick inside a round badge
   (only when they actually look at the chat, not from a backgrounded open
@@ -63,13 +67,19 @@ All of this is in the Supabase dashboard for project
    (repo) → **Run**. It creates the 9 `pingchat_*` tables, RLS policies,
    RPC functions, triggers, Realtime publication and the 3 Storage buckets
    (`avatars`, `voice-messages`, `chat-photos`). It is idempotent — safe to
-   run again. (The project is shared with the MCQ exam app; the
-   `pingchat_` prefix keeps the two apart. Never touch the exam app's tables.)
+   run again. (PingChat-only project since 2026-11-19; the MCQ exam app
+   moved to its own Supabase project on 2026-12-04. Never touch other
+   projects' tables.)
 2. **SQL Editor → New query** → paste
    `database/migration-username-login.sql` → **Run**. It adds the
    `pingchat_email_for_username` function that username login needs.
-3. **Authentication → Sign In / Providers → Email**: turn **Confirm email
-   OFF** so new accounts sign in immediately (like v2.0.9 did).
+   Then run the later migrations in `database/` in order (v310-*,
+   v320, v322, v324-*, v325-*, `migration-security-fix-2026-12-05.sql`
+   last) — each is idempotent.
+3. **Authentication → Sign In / Providers → Email**: keep **Confirm email
+   ON** (verified live 2026-12-05) so new accounts must confirm their
+   email before signing in — the app shows the verification screen.
+   (An old version of this README said OFF — that was wrong.)
 4. **Authentication → Sign In / Providers → Google → Enable**, with the
    OAuth Web client (client ID + secret) from Google Cloud. Add the
    Supabase callback URL
@@ -77,7 +87,7 @@ All of this is in the Supabase dashboard for project
    OAuth client's Authorized redirect URIs. The app's Web client ID is the
    constant `GOOGLE_WEB_CLIENT_ID` in `data/SupabaseClient.kt`.
 5. That's it — no keys to paste anywhere. The publishable key in
-   `data/SupabaseClient.kt` (and `PushSender.kt`) is public client config
+   `data/SupabaseClient.kt` is public client config
    and is committed **on purpose**. Never add a service_role key or any
    secret here.
 
@@ -123,7 +133,8 @@ app/src/main/java/com/mdhasibulislam/pingchat/
     Prefs.kt               SharedPreferences (theme, ringtone)
     AuthRepository.kt      sign in/up (email/username/Google), profile ensure, FCM token save
     SessionManager.kt      GoTrue sessionStatus, presence, online users, messages feed
-    ChatRepository.kt      conversations, messages, ticks, typing, view-once, reactions
+    ChatRepository.kt      conversations, messages, ticks, typing, reactions
+    MediaUrls.kt           signed URLs for the private media buckets (C1 fix)
     FriendsRepository.kt   directory, friend requests, statuses
     ProfileRepository.kt   profile load/save, avatar upload (Supabase Storage)
     CallRepository.kt      pingchat_calls table + Realtime Broadcast signaling
@@ -145,11 +156,8 @@ docs/
   onesignal-android-setup.md  OBSOLETE (OneSignal was removed in v2.0.0)
 ```
 
-## Not in v3.0.0
+## Not in v3.2.5
 
-- Block-check on incoming calls (the web app auto-declines blocked callers;
-  the native app doesn't check blocks yet).
-- Call history in the Calls tab (still a placeholder).
 - Release signing / Play Store listing.
 - Settings contents beyond theme / privacy / ringtone / password / log out
   (to be specified later — nothing invented).
