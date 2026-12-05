@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -148,6 +149,15 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        // M5 (2026-12-05): no screenshots / screen recordings in the
+        // app — chats, photos and stories must not leak through the
+        // recent-apps thumbnail or a screen capture. (View-once itself
+        // is gone since v3.1.0, but the content is still private.)
+        window.setFlags(
+            WindowManager.LayoutParams.FLAG_SECURE,
+            WindowManager.LayoutParams.FLAG_SECURE
+        )
+
         // Notification tap / Open chat action carries the chat to open.
         intent.getStringExtra("conversationId")?.let { openChatIdState.value = it }
 
@@ -172,6 +182,14 @@ class MainActivity : ComponentActivity() {
         // Supabase Auth (signInWith(IDToken)). The OAuth Web client ID is
         // the constant in SupabaseClient.kt (the same Web client that is
         // configured in the Supabase console for the new project).
+        // TODO (M10, 2026-12-05): this is the LEGACY Google Sign-In API
+        // (GoogleSignInClient + startActivityForResult, no nonce) — the
+        // ID token has no nonce binding, so a captured token is
+        // replayable. The proper fix is Credential Manager
+        // (androidx.credentials + GetGoogleIdOption with a server nonce),
+        // which is a bigger migration — do it as one piece, do NOT
+        // half-migrate (e.g. nonce on the legacy flow alone does not
+        // exist). Until then this stays as-is, deliberately.
         val googleClientId = Supabase.GOOGLE_WEB_CLIENT_ID
         val gso = GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
             .requestIdToken(googleClientId)
