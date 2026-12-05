@@ -18,9 +18,11 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * The Supabase backend for v3.0.0 — the NEW project "hasibulialam's Project"
- * (tjsalnhtuqqigyhvgpnb), shared with the MCQ exam app. PingChat tables are
- * all prefixed `pingchat_` (see database/schema-supabase-v3.sql); the exam
- * app's tables are never touched.
+ * (tjsalnhtuqqigyhvgpnb). PingChat-only since 2026-11-19: the MCQ exam app
+ * used to share this project but moved to its own Supabase project on
+ * 2026-12-04 (and its tables were deleted from here on 2026-11-19), so
+ * PingChat tables are all prefixed `pingchat_` (see
+ * database/schema-supabase-v3.sql) and nothing else is touched.
  *
  * Only the PUBLISHABLE key lives here; it is safe in client code because
  * every table is protected by Row Level Security. NEVER put a secret /

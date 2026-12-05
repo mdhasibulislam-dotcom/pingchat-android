@@ -36,8 +36,9 @@ import kotlinx.serialization.json.put
  * Chats list, messages, read ticks, typing, reactions, deletes — on
  * Supabase (v3.0.0).
  *
- * Layout (all tables prefixed pingchat_ — the project is shared with the
- * MCQ exam app):
+ * Layout (all tables prefixed pingchat_ — the project is PingChat-only
+ * since 2026-11-19; the MCQ exam app moved to its own Supabase project
+ * on 2026-12-04 and no longer shares this one):
  * - pingchat_conversations: last_message, last_message_at, last_message_kind,
  *   last_message_id, last_sender_id (denormalized preview, refreshed on send)
  * - pingchat_conversation_participants: conversation_id, user_id, last_read_at
@@ -184,18 +185,31 @@ class ChatRepository {
         }
     }
 
-    /** The pinned message of a conversation, if any (banner above the chat). */
+    /** The pinned message of a conversation, if any (banner above the chat).
+     *  C1 (2026-12-05): resolves a fresh signed URL like loadMessages. */
     suspend fun loadPinnedMessage(conversationId: String): ChatMessage? {
         return try {
-            client.from("pingchat_messages").select {
+            val row = client.from("pingchat_messages").select {
                 filter {
                     eq("conversation_id", conversationId)
                     eq("is_pinned", true)
                 }
-            }.decodeSingleOrNull<ChatMessage>()
+            }.decodeSingleOrNull<ChatMessage>() ?: return null
+            MediaUrls.resolveMessage(row)
         } catch (e: Exception) {
             null
         }
+    }
+
+    /**
+     * Fresh signed URL for one loaded message (photo viewer + voice
+     * playback re-resolve on tap — a list loaded > 1h ago holds an
+     * expired URL). Returns the stored mediaUrl when there is nothing
+     * to resolve (text message, or signing failed).
+     */
+    suspend fun resolveMediaUrl(message: ChatMessage): String? {
+        val resolved = MediaUrls.resolveMessage(message)
+        return resolved.mediaUrl
     }
 
     // ---------- v3.1.0 chat features: edit / forward / pin ----------
@@ -320,14 +334,18 @@ class ChatRepository {
         }
     }
 
-    /** Latest messages of a conversation, oldest first. */
+    /** Latest messages of a conversation, oldest first.
+     *  C1 (2026-12-05): photo/voice rows resolve a fresh 1h signed URL
+     *  from media_path — the stored media_url is only the 1h send-time
+     *  URL and goes stale, so never trust it after loading. */
     suspend fun loadMessages(conversationId: String, limit: Int = 200): List<ChatMessage> {
         return try {
-            client.from("pingchat_messages").select {
+            val rows = client.from("pingchat_messages").select {
                 filter { eq("conversation_id", conversationId) }
                 order("created_at", Order.ASCENDING)
                 limit(limit.toLong())
             }.decodeList<ChatMessage>()
+            MediaUrls.resolveMessages(rows)
         } catch (e: Exception) {
             emptyList()
         }
@@ -434,11 +452,13 @@ class ChatRepository {
     }
 
     /**
-     * Send a photo: upload to the public 'chat-photos' bucket at
+     * Send a photo: upload to the PRIVATE 'chat-photos' bucket at
      * <userId>/<uuid>.<ext>, then insert a kind='photo' message.
-     * Supabase Storage is free — no Blaze needed. The photo stays in
-     * the chat like a normal message; the server deletes it 7 days
-     * after it was sent (migration-v310-media-expiry.sql).
+     * C1 (2026-12-05): the bucket is private — the stored media_url is
+     * a 1h signed URL (not a public link); readers resolve a fresh one
+     * from media_path via MediaUrls. The photo stays in the chat like
+     * a normal message; the server deletes it 7 days after it was sent
+     * (migration-v310-media-expiry.sql).
      */
     suspend fun sendPhoto(conversationId: String, bytes: ByteArray, mime: String): ChatMessage? {
         val me = myId() ?: return null
@@ -453,14 +473,16 @@ class ChatRepository {
             client.storage.from("chat-photos").upload(path, bytes) {
                 this.contentType = ContentType.parse(mime)
             }
-            val url = client.storage.from("chat-photos").publicUrl(path)
+            val url = MediaUrls.signedUrl("chat-photos", path) ?: return null
             insertMediaMessage(conversationId, me, "photo", url, path)
         } catch (e: Exception) {
             null
         }
     }
 
-    /** Send a voice message: upload the .m4a bytes, then insert. */
+    /** Send a voice message: upload the .m4a bytes, then insert.
+     *  C1 (2026-12-05): same 1h signed URL as sendPhoto — the
+     *  'voice-messages' bucket is private now. */
     suspend fun sendVoice(conversationId: String, bytes: ByteArray): ChatMessage? {
         val me = myId() ?: return null
         return try {
@@ -468,7 +490,7 @@ class ChatRepository {
             client.storage.from("voice-messages").upload(path, bytes) {
                 this.contentType = ContentType.parse("audio/mp4")
             }
-            val url = client.storage.from("voice-messages").publicUrl(path)
+            val url = MediaUrls.signedUrl("voice-messages", path) ?: return null
             insertMediaMessage(conversationId, me, "voice", url, path)
         } catch (e: Exception) {
             null
@@ -662,21 +684,26 @@ class ChatRepository {
 
     // ---------- realtime ----------
 
-    /** Room channel for one open chat (cached, subscribed once). */
+    /** Room channel for one open chat (cached, subscribed once).
+     *  C6 (2026-12-05): private — RLS on realtime.messages allows
+     *  only participants (see migration-security-fix-2026-12-05.sql).
+     *  CI must verify the `private = true` config compiles against
+     *  supabase-kt 3.9.0 (the VM cannot run Gradle). */
     private suspend fun roomChannel(conversationId: String): RealtimeChannel {
         val name = "room:$conversationId"
         val channel = RealtimeChannels.get(name) {
-            client.realtime.channel(name)
+            client.realtime.channel(name) { private = true }
         }
         RealtimeChannels.ensureSubscribed(name)
         return channel
     }
 
-    /** Typing channel for one open chat (cached, subscribed once). */
+    /** Typing channel for one open chat (cached, subscribed once).
+     *  C6 (2026-12-05): private, participants only (same as room). */
     private suspend fun typingChannel(conversationId: String): RealtimeChannel {
         val name = "typing:$conversationId"
         val channel = RealtimeChannels.get(name) {
-            client.realtime.channel(name)
+            client.realtime.channel(name) { private = true }
         }
         RealtimeChannels.ensureSubscribed(name)
         return channel
@@ -805,6 +832,9 @@ class ChatRepository {
         return RealtimeChannels.get("online") {
             client.realtime.channel("online") {
                 presence { key = myId }
+                // C6 (2026-12-05): private channel — any authenticated
+                // user may join; per-peer visibility stays UI-enforced.
+                private = true
             }
         }
     }
@@ -832,10 +862,13 @@ class ChatRepository {
         }
     }
 
-    /** Global feed: INSERT / UPDATE / DELETE on pingchat_messages. Caller must subscribe. */
+    /** Global feed: INSERT / UPDATE / DELETE on pingchat_messages. Caller must subscribe.
+     *  C6 (2026-12-05): private — any authenticated user may join; the
+     *  rows actually delivered are still filtered by the messages
+     *  table RLS (own conversations only). */
     suspend fun messagesFeedChannel(): RealtimeChannel {
         val channel = RealtimeChannels.get("messages-feed") {
-            client.realtime.channel("messages-feed")
+            client.realtime.channel("messages-feed") { private = true }
         }
         RealtimeChannels.ensureSubscribed("messages-feed")
         return channel

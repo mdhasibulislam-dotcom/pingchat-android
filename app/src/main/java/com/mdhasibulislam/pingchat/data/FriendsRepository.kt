@@ -70,7 +70,10 @@ class FriendsRepository {
     suspend fun sendFriendRequest(userId: String) {
         // v3.1.0 Privacy: no friend request to someone I blocked, or
         // from someone who blocked me — the server-side
-        // pingchat_send_friend_request RPC does not check blocks.
+        // pingchat_send_friend_request RPC ALSO checks blocks (since
+        // v3.2.4, migration-v324-privacy-fixes.sql); this client check
+        // is the early, user-friendly refusal. (An old comment here
+        // claimed the RPC did not check blocks — that was wrong.)
         if (privacyRepo.isBlockedByMe(userId) || privacyRepo.amBlockedBy(userId)) {
             throw IllegalStateException("You cannot send a friend request to this person.")
         }
@@ -203,12 +206,15 @@ class FriendsRepository {
         }
     }
 
-    /** Live updates for the People badge: any change to pingchat_friendships. */
+    /** Live updates for the People badge: any change to pingchat_friendships.
+     *  C6 (2026-12-05): private channel — any authenticated user may
+     *  join; the rows delivered are filtered by the friendships table
+     *  RLS (rows the caller is a party to only). */
     fun friendshipsFlow(): Flow<Unit> = callbackFlow {
         val scope = this
         val channel = try {
             RealtimeChannels.get("friendships-feed") {
-                client.realtime.channel("friendships-feed")
+                client.realtime.channel("friendships-feed") { private = true }
             }.also {
                 RealtimeChannels.ensureSubscribed("friendships-feed")
             }

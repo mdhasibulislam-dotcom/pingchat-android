@@ -30,8 +30,10 @@ import kotlinx.serialization.json.put
  * Layout (see database/migration-v310-stories.sql):
  * - pingchat_stories: user_id, media_url, media_path, media_type
  *   ('photo' | 'video'), created_at, expires_at (= created_at + 12 hours).
- * - Storage bucket 'stories' (public, 10 MB, <userId>/<uuid>.<ext>),
- *   same shape as the 'chat-photos' bucket.
+ * - Storage bucket 'stories' (PRIVATE since the 2026-12-05 security
+ *   fix, 10 MB, <userId>/<uuid>.<ext>), same shape as the
+ *   'chat-photos' bucket. media_url stores a 12h signed URL minted at
+ *   upload — valid for the story's whole life, so no resolving on read.
  *
  * Lifetime: a story lives exactly 12 hours, then it is GONE — the row
  * and its Storage file are both deleted, with no permanent save anywhere
@@ -307,7 +309,10 @@ class StoryRepository(private val context: Context? = null) {
      * conversation with the story owner (created if none exists — the
      * existing getOrCreateConversation path), with story_id +
      * story_media_url set so the owner's chat shows the story
-     * attached/quoted above the reply text. Returns the sent message,
+     * attached/quoted above the reply text. story_media_url is the
+     * story's own 12h signed URL (minted at upload) — valid until the
+     * story expires, which is also when its file is deleted, so no
+     * fresh signing is needed here. Returns the sent message,
      * or null when it failed (e.g. replying to my own story is a
      * no-op — the viewer hides the reply field for my own stories).
      */
@@ -329,10 +334,13 @@ class StoryRepository(private val context: Context? = null) {
     }
 
     /**
-     * Upload a story: file to the public 'stories' bucket at
+     * Upload a story: file to the PRIVATE 'stories' bucket at
      * <userId>/<uuid>.<ext>, then a pingchat_stories row with
      * expires_at = now + 12 hours. Photo or video (mime decides).
-     * Returns the inserted row, or null when it failed.
+     * C1 (2026-12-05): media_url stores a 12h signed URL minted at
+     * upload — the story lives exactly 12h, so the URL is valid for
+     * its whole life and readers need no resolving. Returns the
+     * inserted row, or null when it failed.
      */
     suspend fun uploadStory(bytes: ByteArray, mime: String): Story? {
         val me = myId() ?: return null
@@ -353,7 +361,9 @@ class StoryRepository(private val context: Context? = null) {
             client.storage.from(STORY_BUCKET).upload(path, bytes) {
                 this.contentType = ContentType.parse(mime)
             }
-            val url = client.storage.from(STORY_BUCKET).publicUrl(path)
+            val url = MediaUrls.signedUrlWithTtl(
+                STORY_BUCKET, path, MediaUrls.STORY_URL_TTL_SECONDS
+            ) ?: return null
             val expiresAt = Instant.now().plus(STORY_TTL_HOURS, ChronoUnit.HOURS).toString()
             client.from("pingchat_stories").insert(
                 buildJsonObject {
@@ -447,12 +457,14 @@ class StoryRepository(private val context: Context? = null) {
         }
     }
 
-    /** Live story list: any INSERT / UPDATE / DELETE on pingchat_stories. */
+    /** Live story list: any INSERT / UPDATE / DELETE on pingchat_stories.
+     *  C6 (2026-12-05): private channel — any authenticated user may
+     *  join; the rows delivered are filtered by the stories table RLS. */
     fun storiesFlow(): Flow<List<StoryGroup>> = callbackFlow {
         val scope = this
         val channel = try {
             RealtimeChannels.get("stories-feed") {
-                client.realtime.channel("stories-feed")
+                client.realtime.channel("stories-feed") { private = true }
             }.also {
                 RealtimeChannels.ensureSubscribed("stories-feed")
             }

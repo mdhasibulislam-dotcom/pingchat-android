@@ -316,14 +316,21 @@ class CallRepository {
      *  silently receives nothing, forever. A join that does not confirm
      *  drops the channel and retries, so the next attempt really
      *  re-joins; null after 3 attempts means the callers retry later
-     *  instead of collecting on a dead channel. */
+     *  instead of collecting on a dead channel.
+     *  C6 (2026-12-05): private channel — realtime.messages RLS applies
+     *  (see migration-security-fix-2026-12-05.sql §8). NOTE: the calls
+     *  topic policy is deliberately permissive (any authenticated user
+     *  may join/send — the caller sends ICE candidates before the call
+     *  row exists, so a party-only policy would drop them, the old M3
+     *  bug). The real anti-spoofing is CallManager's DB-row check on
+     *  offers + the callId/from checks on answers/candidates. */
     private suspend fun myChannel(): RealtimeChannel? {
         val me = myId() ?: return null
         val name = "calls:$me"
         return myChannelMutex.withLock {
             repeat(3) { attempt ->
                 val channel = RealtimeChannels.get(name) {
-                    client.realtime.channel(name)
+                    client.realtime.channel(name) { private = true }
                 }
                 RealtimeChannels.ensureSubscribed(name, block = true)
                 if (channel.status.value == RealtimeChannel.Status.SUBSCRIBED) return@withLock channel
@@ -338,11 +345,11 @@ class CallRepository {
      * The peer's channel, subscribed before use. subscribe() waits until
      * the channel is joined (or fails) so the first signals are not lost
      * on a fresh channel. A failed channel is never cached.
-     */
+     * C6 (2026-12-05): private channel (same note as myChannel). */
     private suspend fun peerChannel(peerId: String): RealtimeChannel? {
         val name = "calls:$peerId"
         val channel = RealtimeChannels.get(name) {
-            client.realtime.channel(name)
+            client.realtime.channel(name) { private = true }
         }
         val ok = withTimeoutOrNull(10_000) {
             try {
@@ -385,6 +392,12 @@ class CallRepository {
         return attempt()
     }
 
+    /** My own id as a signal sender (C6, 2026-12-05): every signal I
+     *  send carries `from` so the receiver can check it against the
+     *  call's peer. Name is empty here — only the id is verified;
+     *  the offer already carries the real name (insertCall). */
+    private fun myPeerInfo(): CallPeerInfo = CallPeerInfo(myId() ?: "", "")
+
     /** Callee: the callee's SDP answer for one call. Returns false when it could not be sent. */
     suspend fun sendAnswer(callId: String, answer: SdpJson): Boolean {
         val peerId = callPeers[callId] ?: return false
@@ -400,13 +413,13 @@ class CallRepository {
             }
         } catch (e: Exception) {
         }
-        return sendToPeer(peerId, "call-answer", CallAnswerPayload(callId, answer))
+        return sendToPeer(peerId, "call-answer", CallAnswerPayload(callId, answer, myPeerInfo()))
     }
 
     /** One ICE candidate for the peer (broadcast — no document needed, M3). */
     suspend fun sendCandidate(callId: String, candidate: IceCandidateJson) {
         val peerId = callPeers[callId] ?: return
-        sendToPeer(peerId, "ice-candidate", IceCandidatePayload(callId, candidate))
+        sendToPeer(peerId, "ice-candidate", IceCandidatePayload(callId, candidate, myPeerInfo()))
     }
 
     /** Tell the other side the call ended/declined (broadcast + row status). */
@@ -414,7 +427,7 @@ class CallRepository {
         val peerId = callPeers[callId]
         if (peerId != null) {
             val event = if (status == "declined") "call-decline" else "call-end"
-            sendToPeer(peerId, event, CallSignalPayload(callId))
+            sendToPeer(peerId, event, CallSignalPayload(callId, myPeerInfo()))
         }
         try {
             client.from("pingchat_calls").update({
@@ -551,9 +564,11 @@ class CallRepository {
      */
     suspend fun loadRingingOffer(callId: String): CallOfferPayload? {
         return try {
+            val me = myId() ?: return null
             val rows = client.from("pingchat_calls").select {
                 filter {
                     eq("id", callId)
+                    eq("callee_id", me)
                     eq("status", "ringing")
                 }
             }.decodeList<CallRow>()

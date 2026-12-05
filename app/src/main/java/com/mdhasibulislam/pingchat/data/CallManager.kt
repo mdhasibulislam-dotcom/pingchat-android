@@ -342,6 +342,24 @@ object CallManager {
             // The same offer can arrive twice (live broadcast + the ringing
             // sweep in incomingOfferFlow) — never auto-decline my own call.
             if (_incoming.value?.callId == payload.callId) return@launch
+            // C6 (2026-12-05): NEVER trust the broadcast's `from` — verify
+            // the offer against the pingchat_calls row first. The row's
+            // INSERT policy enforces caller_id = auth.uid(), so the row's
+            // caller is the truth; a broadcast with no row (or a caller /
+            // SDP that does not match the row) is forged or stale and is
+            // ignored silently — no ring, no decline, no history row.
+            // loadRingingOffer only returns rows addressed to me that are
+            // still ringing with an offer SDP inside the 30s window.
+            val verified = try {
+                repo.loadRingingOffer(payload.callId)
+            } catch (e: Exception) {
+                null
+            }
+            if (verified == null || verified.from.id != payload.from.id ||
+                verified.sdp != payload.sdp
+            ) {
+                return@launch
+            }
             if (_session.value != null || _incoming.value != null) {
                 // Busy: auto-decline so the caller is not left ringing.
                 repo.sendCallEnd(payload.callId, "declined")
@@ -575,6 +593,10 @@ object CallManager {
     private fun onAnswer(payload: CallAnswerPayload) {
         val s = _session.value ?: return
         if (s.callId != payload.callId || s.status != CallStatus.CALLING) return
+        // C6 (2026-12-05): the answer must come from the call's peer.
+        // `from` is absent on payloads from older clients — then the
+        // callId + session checks above are the only guard.
+        if (payload.from != null && payload.from.id != s.peer.id) return
         noAnswerJob?.cancel()
         val pc = peerConnection ?: return
         pc.setRemoteDescription(object : SdpObserver {
@@ -600,6 +622,10 @@ object CallManager {
         // missing listener (see onOffer).
         val callId = currentCallId ?: return
         if (payload.callId != callId) return
+        // C6 (2026-12-05): the candidate must come from the call's peer
+        // (absent `from` = older client — callId check only, as above).
+        val peerId = currentPeerId ?: return
+        if (payload.from != null && payload.from.id != peerId) return
         val pc = peerConnection
         val cand = IceCandidate(
             payload.candidate.sdpMid,
@@ -612,14 +638,19 @@ object CallManager {
             } catch (e: Exception) {
             }
         } else {
-            pendingCandidates.add(payload.candidate)
+            // M10 (2026-12-05): pendingCandidates is touched from
+            // several Dispatchers.Default coroutines — guard it.
+            synchronized(pendingCandidates) { pendingCandidates.add(payload.candidate) }
         }
     }
 
     private fun flushPendingCandidates() {
         val pc = peerConnection ?: return
-        val queued = pendingCandidates.toList()
-        pendingCandidates.clear()
+        val queued = synchronized(pendingCandidates) {
+            val copy = pendingCandidates.toList()
+            pendingCandidates.clear()
+            copy
+        }
         queued.forEach { cand ->
             try {
                 pc.addIceCandidate(IceCandidate(cand.sdpMid, cand.sdpMLineIndex, cand.candidate))
@@ -649,6 +680,12 @@ object CallManager {
     }
 
     private fun onCancel(payload: CallSignalPayload) {
+        // C6 (2026-12-05): the cancel/end must come from the call's peer
+        // (incoming peer, or the session peer when already in a call).
+        val expectedPeer = _incoming.value?.peerId ?: _session.value?.peer?.id
+        if (payload.from != null && expectedPeer != null &&
+            payload.from.id != expectedPeer
+        ) return
         // The caller hung up while we were still ringing: stop ringing.
         val inc = _incoming.value
         if (inc != null && inc.callId == payload.callId) {
@@ -979,7 +1016,7 @@ object CallManager {
         _session.value = null
         _remoteVideoTrack.value = null
         _localVideoTrack.value = null
-        pendingCandidates.clear()
+        synchronized(pendingCandidates) { pendingCandidates.clear() }
         currentCallId = null
         currentPeerId = null
         currentKind = null
@@ -1023,7 +1060,7 @@ object CallManager {
         currentDirection = null
         currentOffer = null
         callRowExists = false
-        pendingCandidates.clear()
+        synchronized(pendingCandidates) { pendingCandidates.clear() }
     }
 
     // ---------- ringtone + audio mode ----------

@@ -319,19 +319,16 @@ class PrivacyRepository {
         }
     }
 
-    /** True when [userId] blocked me. */
+    /** True when [userId] blocked me.
+     *  SECURITY FIX (2026-12-05): the pingchat_blocks SELECT policy now
+     *  shows a block ONLY to its blocker (a blocked person used to be
+     *  able to tell they were blocked). This client-side read can no
+     *  longer see it, so it always returns false — the server still
+     *  enforces blocks everywhere that matters (friend-request RPC,
+     *  message/call policies, realtime policies). Callers must not
+     *  treat "false" here as "definitely not blocked". */
     suspend fun amBlockedBy(userId: String): Boolean {
-        val me = myId() ?: return false
-        return try {
-            client.from("pingchat_blocks").select {
-                filter {
-                    eq("blocker_id", userId)
-                    eq("blocked_id", me)
-                }
-            }.decodeList<BlockRow>().isNotEmpty()
-        } catch (e: Exception) {
-            false
-        }
+        return false
     }
 
     /** True when either side blocked the other — no contact at all. */

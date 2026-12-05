@@ -26,7 +26,10 @@ import kotlinx.serialization.json.put
  * participants RLS only lets a user insert/update their OWN row (and
  * has no DELETE policy), so an admin could never add/remove someone
  * else directly. The RPCs enforce admin-only + friend-only rules
- * server-side. Group photos reuse the public 'chat-photos' bucket.
+ * server-side. Group photos use the public 'avatars' bucket (C1
+ * security fix, 2026-12-05: 'chat-photos' went private, and a group
+ * avatar is public by design like a profile photo — no signed-URL
+ * resolving needed for it).
  */
 class GroupRepository {
     private val client get() = Supabase.client
@@ -55,7 +58,9 @@ class GroupRepository {
         ).decodeAs<String>()
     }
 
-    /** Upload a group photo to the 'chat-photos' bucket; returns its public URL. */
+    /** Upload a group photo to the public 'avatars' bucket; returns its public URL.
+     *  C1 (2026-12-05): moved here from 'chat-photos' when that bucket
+     *  went private — a group avatar is public by design. */
     suspend fun uploadGroupPhoto(
         userId: String,
         bytes: ByteArray,
@@ -69,10 +74,10 @@ class GroupRepository {
         }
         return try {
             val path = "$userId/group-${UUID.randomUUID()}.$ext"
-            client.storage.from("chat-photos").upload(path, bytes) {
+            client.storage.from("avatars").upload(path, bytes) {
                 this.contentType = ContentType.parse(mime)
             }
-            client.storage.from("chat-photos").publicUrl(path)
+            client.storage.from("avatars").publicUrl(path)
         } catch (e: Exception) {
             null
         }

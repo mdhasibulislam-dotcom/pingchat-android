@@ -44,24 +44,31 @@ data class CallOfferPayload(
     @SerialName("sdp") val sdp: SdpJson
 )
 
-/** call-answer: {callId, sdp}. */
+/** call-answer: {callId, sdp, from}.
+ *  C6 (2026-12-05): `from` is the sender's id — the receiver checks it
+ *  against the call's peer (CallManager.onAnswer). Nullable with a
+ *  default so payloads from older clients (which do not send it) still
+ *  decode; when absent the callId + session checks are the only guard. */
 @Serializable
 data class CallAnswerPayload(
     @SerialName("callId") val callId: String,
-    @SerialName("sdp") val sdp: SdpJson
+    @SerialName("sdp") val sdp: SdpJson,
+    @SerialName("from") val from: CallPeerInfo? = null
 )
 
-/** ice-candidate: {callId, candidate}. */
+/** ice-candidate: {callId, candidate, from}. (C6: same `from` check as above.) */
 @Serializable
 data class IceCandidatePayload(
     @SerialName("callId") val callId: String,
-    @SerialName("candidate") val candidate: IceCandidateJson
+    @SerialName("candidate") val candidate: IceCandidateJson,
+    @SerialName("from") val from: CallPeerInfo? = null
 )
 
-/** call-decline / call-end / call-cancel: {callId}. */
+/** call-decline / call-end / call-cancel: {callId, from}. (C6: same `from` check.) */
 @Serializable
 data class CallSignalPayload(
-    @SerialName("callId") val callId: String
+    @SerialName("callId") val callId: String,
+    @SerialName("from") val from: CallPeerInfo? = null
 )
 
 /** An incoming call ringing on this device. */

@@ -87,6 +87,31 @@ object VoicePlaybackManager {
         play(messageId, url, conversationId)
     }
 
+    /**
+     * Play a voice [ChatMessage], resolving a fresh signed URL first
+     * (C1, 2026-12-05): the chat-photos / voice-messages buckets are
+     * private now, and the list's stored URL is a 1h signed URL that
+     * goes stale when the chat sat open. Tapping the same message
+     * pauses / resumes (matched on id, not on the URL — a re-resolved
+     * URL has a new token). The plain toggle() above stays for callers
+     * that already hold a fresh URL.
+     */
+    fun toggleMessage(message: ChatMessage, conversationId: String? = null) {
+        val current = _state.value
+        if (current.messageId == message.id) {
+            if (current.isPlaying) pause() else resume()
+            return
+        }
+        scope.launch {
+            val url = MediaUrls.resolveMessage(message).mediaUrl
+            if (url.isNullOrBlank()) {
+                _state.value = PlaybackState(error = "Could not play voice message.")
+                return@launch
+            }
+            play(message.id, url, conversationId)
+        }
+    }
+
     fun play(messageId: String, url: String, conversationId: String? = null) {
         stopInternal()
         _state.value = PlaybackState(messageId = messageId, url = url, conversationId = conversationId, isLoading = true)
@@ -200,23 +225,44 @@ object VoicePlaybackManager {
             if (!probing.add(messageId)) return
         }
         scope.launch(Dispatchers.IO) {
-            val retriever = MediaMetadataRetriever()
+            probeDuration(messageId, url)
+            synchronized(probing) { probing.remove(messageId) }
+        }
+    }
+
+    /**
+     * Same probe, from a [ChatMessage] — resolves a fresh signed URL
+     * first (C1, 2026-12-05: the list's URL may be an expired 1h
+     * signed URL). The bubble uses this one.
+     */
+    fun ensureDuration(message: ChatMessage) {
+        if (_durations.value.containsKey(message.id)) return
+        synchronized(probing) {
+            if (!probing.add(message.id)) return
+        }
+        scope.launch(Dispatchers.IO) {
+            val url = MediaUrls.resolveMessage(message).mediaUrl
+            if (!url.isNullOrBlank()) probeDuration(message.id, url)
+            synchronized(probing) { probing.remove(message.id) }
+        }
+    }
+
+    private suspend fun probeDuration(messageId: String, url: String) {
+        val retriever = MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(url, HashMap<String, String>())
+            val ms = retriever
+                .extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                ?.toLongOrNull()
+            if (ms != null && ms > 0) {
+                _durations.update { it + (messageId to (ms / 1000).toInt()) }
+            }
+        } catch (_: Exception) {
+            // probe failure is silent — duration stays unknown
+        } finally {
             try {
-                retriever.setDataSource(url, HashMap<String, String>())
-                val ms = retriever
-                    .extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
-                    ?.toLongOrNull()
-                if (ms != null && ms > 0) {
-                    _durations.update { it + (messageId to (ms / 1000).toInt()) }
-                }
+                retriever.release()
             } catch (_: Exception) {
-                // probe failure is silent — duration stays unknown
-            } finally {
-                try {
-                    retriever.release()
-                } catch (_: Exception) {
-                }
-                synchronized(probing) { probing.remove(messageId) }
             }
         }
     }
