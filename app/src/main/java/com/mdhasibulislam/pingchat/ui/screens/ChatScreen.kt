@@ -238,6 +238,21 @@ fun ChatScreen(
     var confirmClear by remember { mutableStateOf(false) }
     var showProfile by remember { mutableStateOf(false) }
     var viewingPhoto by remember { mutableStateOf<ChatMessage?>(null) }
+    // C1 (2026-12-05): the viewer's URL is re-resolved on open — the
+    // list's URL may be an expired 1h signed URL when the chat sat
+    // open for a while. Falls back to the list's URL while resolving.
+    var viewingPhotoUrl by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(viewingPhoto) {
+        val msg = viewingPhoto
+        if (msg == null) {
+            viewingPhotoUrl = null
+        } else {
+            viewingPhotoUrl = msg.mediaUrl
+            viewModel.resolveMediaUrl(msg) { fresh ->
+                if (viewingPhoto?.id == msg.id && fresh != null) viewingPhotoUrl = fresh
+            }
+        }
+    }
     // v3.1.0: search bar, forward picker, group settings overlay.
     var showSearch by remember { mutableStateOf(false) }
     val searchFocus = remember { FocusRequester() }
@@ -1652,7 +1667,8 @@ fun ChatScreen(
     // (v3.1.0: no view-once, no Keep — the photo stays in the chat;
     // the server deletes it 7 days after it was sent.)
     val viewing = viewingPhoto
-    if (viewing != null && !viewing.mediaUrl.isNullOrBlank()) {
+    val viewingUrl = viewingPhotoUrl ?: viewing?.mediaUrl
+    if (viewing != null && !viewingUrl.isNullOrBlank()) {
         Dialog(
             onDismissRequest = { closePhotoViewer() },
             properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -1665,7 +1681,7 @@ fun ChatScreen(
                 contentAlignment = Alignment.Center
             ) {
                 AsyncImage(
-                    model = viewing.mediaUrl,
+                    model = viewingUrl,
                     contentDescription = "Photo",
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Fit

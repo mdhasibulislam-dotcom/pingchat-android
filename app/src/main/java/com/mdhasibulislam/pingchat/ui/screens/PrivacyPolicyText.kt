@@ -11,8 +11,8 @@ object PrivacyPolicyText {
     const val TEXT = """
 PingChat Privacy Policy
 
-Last updated: November 19, 2026
-Version 3.1.0
+Last updated: December 5, 2026
+Version 3.2.5
 
 1. What PingChat is
 
@@ -93,6 +93,8 @@ The default is 12 months. When an inactive account is deleted, your profile, mes
 12. Where your data is stored
 
 Your data is stored on Supabase, our database and file storage provider. Messages, profiles, and settings are stored in its database; photos, voice messages, and story files are stored in its file storage. Your data is protected by your account password and by Supabase's access rules, so only you and the people you chat with can read it.
+
+PingChat does not use end-to-end encryption. Your messages are encrypted while they travel to Supabase and while they are stored there, but they are readable on the server — only you and the people you chat with can read them through the app, not through end-to-end encryption. Message notifications also carry the message text through Firebase Cloud Messaging so your phone can show them. If you do not want message text on your lock screen, turn off Settings > Notifications > Notification Preview — notifications will then show only the sender's name and "New message".
 
 13. What we never do
 
