@@ -566,13 +566,13 @@ fun ChatScreen(
 
     /** Best-effort push for a sent voice message (mirrors ChatViewModel.notifyPeer). */
     fun notifyVoicePeer() {
-        val token = peer?.fcmToken ?: return
+        val peerId = peer?.id ?: return
         val myName = SessionManager.profile.value?.fullName?.ifBlank {
             SessionManager.profile.value?.username
         } ?: "PingChat"
         scope.launch {
             PushSender.sendPush(
-                token, myName, "Sent a voice message",
+                peerId, myName, "Sent a voice message",
                 mapOf("type" to "message", "conversationId" to conversationId)
             )
         }
