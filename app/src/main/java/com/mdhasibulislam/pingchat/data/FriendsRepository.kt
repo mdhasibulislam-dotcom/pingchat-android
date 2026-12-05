@@ -214,7 +214,7 @@ class FriendsRepository {
         val scope = this
         val channel = try {
             RealtimeChannels.get("friendships-feed") {
-                client.realtime.channel("friendships-feed") { private = true }
+                client.realtime.channel("friendships-feed") { isPrivate = true }
             }.also {
                 RealtimeChannels.ensureSubscribed("friendships-feed")
             }

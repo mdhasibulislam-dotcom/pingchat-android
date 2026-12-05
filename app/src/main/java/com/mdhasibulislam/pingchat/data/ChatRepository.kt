@@ -687,12 +687,12 @@ class ChatRepository {
     /** Room channel for one open chat (cached, subscribed once).
      *  C6 (2026-12-05): private — RLS on realtime.messages allows
      *  only participants (see migration-security-fix-2026-12-05.sql).
-     *  CI must verify the `private = true` config compiles against
+     *  CI must verify the `isPrivate = true` config compiles against
      *  supabase-kt 3.9.0 (the VM cannot run Gradle). */
     private suspend fun roomChannel(conversationId: String): RealtimeChannel {
         val name = "room:$conversationId"
         val channel = RealtimeChannels.get(name) {
-            client.realtime.channel(name) { private = true }
+            client.realtime.channel(name) { isPrivate = true }
         }
         RealtimeChannels.ensureSubscribed(name)
         return channel
@@ -703,7 +703,7 @@ class ChatRepository {
     private suspend fun typingChannel(conversationId: String): RealtimeChannel {
         val name = "typing:$conversationId"
         val channel = RealtimeChannels.get(name) {
-            client.realtime.channel(name) { private = true }
+            client.realtime.channel(name) { isPrivate = true }
         }
         RealtimeChannels.ensureSubscribed(name)
         return channel
@@ -834,7 +834,7 @@ class ChatRepository {
                 presence { key = myId }
                 // C6 (2026-12-05): private channel — any authenticated
                 // user may join; per-peer visibility stays UI-enforced.
-                private = true
+                isPrivate = true
             }
         }
     }
@@ -868,7 +868,7 @@ class ChatRepository {
      *  table RLS (own conversations only). */
     suspend fun messagesFeedChannel(): RealtimeChannel {
         val channel = RealtimeChannels.get("messages-feed") {
-            client.realtime.channel("messages-feed") { private = true }
+            client.realtime.channel("messages-feed") { isPrivate = true }
         }
         RealtimeChannels.ensureSubscribed("messages-feed")
         return channel

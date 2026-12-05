@@ -3,6 +3,7 @@ package com.mdhasibulislam.pingchat.data
 import io.github.jan.supabase.storage.storage
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Signed URLs for the PRIVATE media buckets (C1 security fix,
@@ -56,7 +57,7 @@ object MediaUrls {
         }
         return try {
             val url = Supabase.client.storage.from(bucket)
-                .createSignedUrl(path, CHAT_URL_TTL_SECONDS)
+                .createSignedUrl(path, CHAT_URL_TTL_SECONDS.seconds)
             mutex.withLock {
                 cache[key] = Cached(
                     url,
@@ -73,7 +74,7 @@ object MediaUrls {
     suspend fun signedUrlWithTtl(bucket: String, path: String, ttlSeconds: Long): String? {
         if (path.isBlank()) return null
         return try {
-            Supabase.client.storage.from(bucket).createSignedUrl(path, ttlSeconds)
+            Supabase.client.storage.from(bucket).createSignedUrl(path, ttlSeconds.seconds)
         } catch (e: Exception) {
             null
         }

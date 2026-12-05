@@ -330,7 +330,7 @@ class CallRepository {
         return myChannelMutex.withLock {
             repeat(3) { attempt ->
                 val channel = RealtimeChannels.get(name) {
-                    client.realtime.channel(name) { private = true }
+                    client.realtime.channel(name) { isPrivate = true }
                 }
                 RealtimeChannels.ensureSubscribed(name, block = true)
                 if (channel.status.value == RealtimeChannel.Status.SUBSCRIBED) return@withLock channel
@@ -349,7 +349,7 @@ class CallRepository {
     private suspend fun peerChannel(peerId: String): RealtimeChannel? {
         val name = "calls:$peerId"
         val channel = RealtimeChannels.get(name) {
-            client.realtime.channel(name) { private = true }
+            client.realtime.channel(name) { isPrivate = true }
         }
         val ok = withTimeoutOrNull(10_000) {
             try {

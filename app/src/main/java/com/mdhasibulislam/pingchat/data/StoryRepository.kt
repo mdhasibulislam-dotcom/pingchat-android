@@ -464,7 +464,7 @@ class StoryRepository(private val context: Context? = null) {
         val scope = this
         val channel = try {
             RealtimeChannels.get("stories-feed") {
-                client.realtime.channel("stories-feed") { private = true }
+                client.realtime.channel("stories-feed") { isPrivate = true }
             }.also {
                 RealtimeChannels.ensureSubscribed("stories-feed")
             }
