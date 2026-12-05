@@ -367,9 +367,16 @@ END $$;
 -- rollback করা যাবে (নামগুলো নিচে দেওয়া আছে)।
 -- ============================================================
 
-ALTER TABLE realtime.messages ENABLE ROW LEVEL SECURITY;
+-- NOTE (2026-12-05, verified live): RLS is ALREADY enabled on
+-- realtime.messages (relrowsecurity = true), and the table is owned
+-- by supabase_realtime_admin, NOT postgres — so the dashboard (which
+-- runs as postgres) CANNOT run ALTER TABLE on it (42501). The ALTER
+-- line that used to be here was removed; only the policies below
+-- are needed, and CREATE POLICY on this table IS allowed for
+-- postgres via supautils.
 
-GRANT SELECT, INSERT ON realtime.messages TO authenticated;
+-- (GRANT লাইনও বাদ — authenticated-এর SELECT/INSERT/UPDATE
+-- আগে থেকেই আছে, live দেখা হয়েছে 2026-12-05।)
 
 -- --- calls:<userId> — join: যেকোনো authenticated user (উপরের নোট দেখো) ---
 DROP POLICY IF EXISTS "pingchat_realtime_calls_select" ON realtime.messages;
@@ -570,5 +577,6 @@ CREATE TRIGGER pingchat_guard_conversation_preview
 --   SQL: SELECT * FROM storage.buckets WHERE id IN
 --     ('chat-photos','voice-messages','stories'); → public = false.
 -- Rollback (§8 ভাঙলে): DROP POLICY pingchat_realtime_* ON realtime.messages;
---   ALTER TABLE realtime.messages DISABLE ROW LEVEL SECURITY;
+--   (RLS disable করা যাবে না — টেবিলের মালিক supabase_realtime_admin;
+--   policy DROP-ই যথেষ্ট, RLS চালু থাকলেও policy না থাকলে কিছু আসে না।)
 -- ============================================================
