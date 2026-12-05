@@ -434,7 +434,11 @@ class ChatViewModel(private val conversationId: String) : ViewModel() {
         }
     }
 
-    /** Play a voice message (tap again to stop). */
+    /** Play a voice message (tap again to stop).
+     *  NOTE: dead code since v3.1.0 — ChatScreen plays voice through
+     *  VoicePlaybackManager now (see toggleMessage there for the C1
+     *  signed-URL resolving). Kept only in case a screen calls it
+     *  again; do not extend it. */
     fun playVoice(message: ChatMessage) {
         val url = message.mediaUrl
         if (url.isNullOrBlank()) return
@@ -464,6 +468,17 @@ class ChatViewModel(private val conversationId: String) : ViewModel() {
         } catch (e: Exception) {
             stopPlayback()
             _error.value = "Could not play voice message."
+        }
+    }
+
+    /**
+     * Fresh signed URL for one message (photo viewer re-resolves on
+     * open — same 1h-expiry reason as playVoice). Calls back with the
+     * stored URL when there is nothing to resolve.
+     */
+    fun resolveMediaUrl(message: ChatMessage, onUrl: (String?) -> Unit) {
+        viewModelScope.launch {
+            onUrl(repo.resolveMediaUrl(message))
         }
     }
 
