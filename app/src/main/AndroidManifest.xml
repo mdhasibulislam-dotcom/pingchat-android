@@ -3,17 +3,29 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-    <!-- Phase 2 (calls): declared now so the manifest is ready. -->
+    <!-- Calls (v3.0.0): mic + camera for WebRTC. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- M9 (2026-12-05): a call must survive in the background, ring
+         over the lock screen, and use a Bluetooth headset. These three
+         permissions are the manifest half — there is still NO foreground
+         service implementation behind them, so a call can still die
+         when the app is backgrounded; that service is a separate build
+         (see the report), not just these lines. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
     <application
         android:name=".PingChatApp"
-        android:allowBackup="true"
+        android:allowBackup="false"
+        android:enableOnBackInvokedCallback="true"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:supportsRtl="true"
@@ -21,6 +33,7 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:launchMode="singleTop"
             android:theme="@style/Theme.PingChat"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
@@ -32,7 +45,16 @@
                  Supabase dashboard point here, so tapping an auth email
                  link opens the app (MainActivity imports the session
                  from the link's fragment) instead of a black browser
-                 page. -->
+                 page.
+                 M3 NOTE (2026-12-05): this is a custom scheme
+                 (com.mdhasibulislam.pingchat://login-callback) — any app
+                 can claim the same scheme, and the session arrives in
+                 the URI fragment. Verified App Links are impossible
+                 here: the callback host is tjsalnhtuqqigyhvgpnb
+                 .supabase.co, and assetlinks.json cannot be hosted on
+                 Supabase's domain. App Links need the project's own
+                 domain + Play Console (owner task) — until then the
+                 custom scheme stays, deliberately. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
