@@ -200,36 +200,21 @@ REVOKE INSERT ON public.pingchat_conversation_participants FROM authenticated;
 REVOKE INSERT ON public.pingchat_conversations FROM authenticated;
 
 -- ============================================================
--- §5. C3 — fcm_token লুকানো (এখন চালাবে না — COMMENT-OUT)
--- কেন এখন না: client-এর ৫ জায়গা (CallManager.startCall,
--- ChatViewModel.notifyPeer, ChatScreen, NotificationReplyReceiver,
--- PeopleViewModel) peer-এর fcm_token পড়ে push পাঠায়। এই revoke
--- চালালে push ভাঙবে। সিকোয়েন্স:
---   ১. send-push Edge Function ঠিক করো (JWT verify + recipient ID
---      দিয়ে server-side token lookup + rate limit) — dashboard-এর কাজ,
---      এই repo-তে function-এর source নেই।
---   ২. client push পাঠানো বন্ধ করে function-কে recipient ID দেবে।
---   ৩. তখন নিচের ব্লকটা uncomment করে চালাবে + client profile read
---      pingchat_profiles_public view-এ বদলাবে (§6)।
+-- §5. C3 — fcm_token লুকানো (চালানো হয়েছে — 2026-12-05)
+-- এই ব্লকটা এখন আলাদা ফাইলে: database/migration-c3-complete-2026-12-05.sql
+-- (REVOKE SELECT + column GRANT)। নিজের row পড়ার RPC আলাদা ফাইলে:
+-- database/migration-c3-my-profile-2026-12-05.sql (pingchat_my_profile)।
+-- সিকোয়েন্স শেষ: send-push ঠিক হয়েছে (supabase/functions/send-push/
+-- index.ts), client recipient ID পাঠায়, profile read view/RPC-এ বদলেছে।
 -- ============================================================
--- REVOKE SELECT ON public.pingchat_profiles FROM authenticated;
--- GRANT SELECT (
---   id, username, full_name, bio, avatar_url, cover_photo_url,
---   city, education, status_line, social_links, theme_color,
---   is_public, online, last_seen, created_at, updated_at,
---   is_verified
--- ) ON public.pingchat_profiles TO authenticated;
--- -- NOTE: phone / fcm_token / date_of_birth ইচ্ছে করেই বাদ —
--- -- ওগুলো শুধু নিজের row-তে লাগে (own profile read/write আলাদা
--- -- policy দিয়ে পরে যোগ করতে হবে)।
 
 -- ============================================================
 -- §6. C4 — public profile view (phone / fcm_token / DOB বাদ)
 -- security_invoker: caller-এর RLS-ই চলবে; view শুধু safe column
 -- দেখায়। private profile (is_public = false) হলে online/last_seen
 -- NULL আসবে — is_public এখন DB-তেও enforce হয়, শুধু UI-তে না।
--- Client এখনও এই view ব্যবহার করে না — §5-এর ধাপ ২-৩ শেষ হলে
--- profile read-গুলো এই view-এ বদলাবে।
+-- Client এখন এই view ব্যবহার করে (অন্যের profile) — নিজেরটা
+-- pingchat_my_profile RPC থেকে (migration-c3-my-profile-2026-12-05.sql)।
 -- ============================================================
 
 CREATE OR REPLACE VIEW public.pingchat_profiles_public
