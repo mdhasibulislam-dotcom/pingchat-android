@@ -23,6 +23,14 @@ android {
         // so users must register fresh accounts.
         versionCode = 27
         versionName = "3.2.5"
+
+        // WebRTC native libs only ship arm64-v8a + armeabi-v7a — the x86
+        // ABIs bloat the APK with libs no phone uses (2026-12-05: this
+        // replaces the audit's "splits" suggestion, which would break
+        // the CI single-APK artifact + APKPure flow).
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
     }
 
     // All debug builds share the committed app/debug.keystore, so every CI
