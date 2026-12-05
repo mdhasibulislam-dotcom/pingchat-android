@@ -46,7 +46,7 @@ class FriendsRepository {
     /** All users, for the People directory (avatar + name + username). */
     suspend fun loadAllUsers(): List<Profile> {
         return try {
-            client.from("pingchat_profiles").select {
+            client.from("pingchat_profiles_public").select {
                 order("full_name", Order.ASCENDING)
             }.decodeList<Profile>()
         } catch (e: Exception) {
@@ -90,17 +90,6 @@ class FriendsRepository {
             "pingchat_send_friend_request",
             buildJsonObject { put("p_user_id", userId) }
         )
-    }
-
-    /** One profile by id (for the friend-request push recipient token). */
-    suspend fun loadProfile(userId: String): Profile? {
-        return try {
-            client.from("pingchat_profiles").select {
-                filter { eq("id", userId) }
-            }.decodeSingleOrNull<Profile>()
-        } catch (e: Exception) {
-            null
-        }
     }
 
     suspend fun respondFriendRequest(requesterId: String, accept: Boolean) {
@@ -167,7 +156,7 @@ class FriendsRepository {
             }
             val visible = rows.filter { it.requesterId !in blockedIds }
             if (visible.isEmpty()) return emptyList()
-            val profiles = client.from("pingchat_profiles").select {
+            val profiles = client.from("pingchat_profiles_public").select {
                 filter { isIn("id", visible.map { it.requesterId }) }
             }.decodeList<Profile>().associateBy { it.id }
             visible.mapNotNull { row ->
@@ -197,7 +186,7 @@ class FriendsRepository {
             }.decodeList<Friendship>()
             val ids = (asRequester.map { it.addresseeId } + asAddressee.map { it.requesterId }).distinct()
             if (ids.isEmpty()) return emptyList()
-            client.from("pingchat_profiles").select {
+            client.from("pingchat_profiles_public").select {
                 filter { isIn("id", ids) }
                 order("full_name", Order.ASCENDING)
             }.decodeList<Profile>()

@@ -248,7 +248,7 @@ class StoryRepository(private val context: Context? = null) {
                 emptyMap()
             }
             val profiles = try {
-                client.from("pingchat_profiles").select {
+                client.from("pingchat_profiles_public").select {
                     filter { isIn("id", viewerIds) }
                 }.decodeList<Profile>().associateBy { it.id }
             } catch (e: Exception) {
@@ -281,7 +281,7 @@ class StoryRepository(private val context: Context? = null) {
             if (messages.isEmpty()) return emptyList()
             val senderIds = messages.map { it.senderId }.distinct()
             val profiles = try {
-                client.from("pingchat_profiles").select {
+                client.from("pingchat_profiles_public").select {
                     filter { isIn("id", senderIds) }
                 }.decodeList<Profile>().associateBy { it.id }
             } catch (e: Exception) {
@@ -413,7 +413,7 @@ class StoryRepository(private val context: Context? = null) {
         }
         val userIds = stories.map { it.userId }.distinct()
         val profiles = try {
-            client.from("pingchat_profiles").select {
+            client.from("pingchat_profiles_public").select {
                 filter { isIn("id", userIds) }
             }.decodeList<Profile>().associateBy { it.id }
         } catch (e: Exception) {

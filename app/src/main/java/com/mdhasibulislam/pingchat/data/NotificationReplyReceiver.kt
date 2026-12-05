@@ -63,18 +63,14 @@ class NotificationReplyReceiver : BroadcastReceiver() {
                 filter { eq("conversation_id", conversationId) }
             }.decodeList<Participant>()
             val peerId = parts.firstOrNull { it.userId != me }?.userId ?: return
-            val peer = client.from("pingchat_profiles").select {
-                filter { eq("id", peerId) }
-            }.decodeSingleOrNull<Profile>()
-            val token = peer?.fcmToken ?: return
-            val myProfile = client.from("pingchat_profiles").select {
+            val myProfile = client.from("pingchat_profiles_public").select {
                 filter { eq("id", me) }
             }.decodeSingleOrNull<Profile>()
             val myName = myProfile?.fullName?.ifBlank { null }
                 ?: myProfile?.username?.ifBlank { null }
                 ?: "PingChat"
             PushSender.sendPush(
-                token, myName, text,
+                peerId, myName, text,
                 mapOf("type" to "message", "conversationId" to conversationId)
             )
         } catch (e: Exception) {

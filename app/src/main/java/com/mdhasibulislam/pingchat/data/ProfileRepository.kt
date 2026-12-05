@@ -19,8 +19,12 @@ class ProfileRepository {
     fun myId(): String? = client.auth.currentUserOrNull()?.id
 
     suspend fun getProfile(userId: String): Profile? {
+        // C3 (2026-12-05): other users' profiles come from the public
+        // view (phone / fcm_token / DOB are hidden there); my own full
+        // row comes from the pingchat_my_profile RPC (see loadOwnProfile).
+        if (userId == myId()) return loadOwnProfile()
         return try {
-            client.from("pingchat_profiles").select {
+            client.from("pingchat_profiles_public").select {
                 filter { eq("id", userId) }
             }.decodeSingleOrNull<Profile>()
         } catch (e: Exception) {
@@ -29,7 +33,10 @@ class ProfileRepository {
     }
 
     suspend fun updateProfile(userId: String, fullName: String, bio: String?, phone: String?, isPublic: Boolean): Profile? {
-        return try {
+        // C3 (2026-12-05): the update must not RETURNING * — the column
+        // revoke hides phone / fcm_token / DOB, so a bare select() fails
+        // and the whole update with it. Re-read the row instead.
+        try {
             client.from("pingchat_profiles").update(
                 {
                     set("full_name", fullName)
@@ -39,11 +46,11 @@ class ProfileRepository {
                 }
             ) {
                 filter { eq("id", userId) }
-                select()
-            }.decodeSingleOrNull<Profile>()
+            }
         } catch (e: Exception) {
-            null
+            return null
         }
+        return getProfile(userId)
     }
 
     /**
@@ -61,7 +68,8 @@ class ProfileRepository {
         socialLinks: SocialLinks?,
         themeColor: String?
     ): Profile? {
-        return try {
+        // C3 (2026-12-05): no RETURNING * here either — see updateProfile.
+        try {
             client.from("pingchat_profiles").update(
                 {
                     set("city", city)
@@ -72,11 +80,11 @@ class ProfileRepository {
                 }
             ) {
                 filter { eq("id", userId) }
-                select()
-            }.decodeSingleOrNull<Profile>()
+            }
         } catch (e: Exception) {
-            null
+            return null
         }
+        return getProfile(userId)
     }
 
     /**
@@ -103,16 +111,17 @@ class ProfileRepository {
     }
 
     suspend fun setCoverUrl(userId: String, url: String): Profile? {
-        return try {
+        // C3 (2026-12-05): no RETURNING * here either — see updateProfile.
+        try {
             client.from("pingchat_profiles").update(
                 { set("cover_photo_url", url) }
             ) {
                 filter { eq("id", userId) }
-                select()
-            }.decodeSingleOrNull<Profile>()
+            }
         } catch (e: Exception) {
-            null
+            return null
         }
+        return getProfile(userId)
     }
 
     // ---------- v3.1.0 public profile: mutual friends + visitors ----------
@@ -175,7 +184,7 @@ class ProfileRepository {
                 limit(limit.toLong())
             }.decodeList<ProfileView>()
             if (views.isEmpty()) return emptyList()
-            val profiles = client.from("pingchat_profiles").select {
+            val profiles = client.from("pingchat_profiles_public").select {
                 filter { isIn("id", views.map { it.viewerUserId }) }
             }.decodeList<Profile>().associateBy { it.id }
             views.map { view -> ProfileViewerItem(view, profiles[view.viewerUserId]) }
@@ -259,16 +268,17 @@ class ProfileRepository {
     }
 
     suspend fun setAvatarUrl(userId: String, url: String): Profile? {
-        return try {
+        // C3 (2026-12-05): no RETURNING * here either — see updateProfile.
+        try {
             client.from("pingchat_profiles").update(
                 { set("avatar_url", url) }
             ) {
                 filter { eq("id", userId) }
-                select()
-            }.decodeSingleOrNull<Profile>()
+            }
         } catch (e: Exception) {
-            null
+            return null
         }
+        return getProfile(userId)
     }
 
     /**
@@ -278,15 +288,42 @@ class ProfileRepository {
      * file is left in place — it is no longer referenced anywhere.
      */
     suspend fun clearAvatarUrl(userId: String): Profile? {
-        return try {
+        // C3 (2026-12-05): no RETURNING * here either — see updateProfile.
+        try {
             client.from("pingchat_profiles").update(
                 { set("avatar_url", null as String?) }
             ) {
                 filter { eq("id", userId) }
-                select()
-            }.decodeSingleOrNull<Profile>()
+            }
         } catch (e: Exception) {
-            null
+            return null
         }
+        return getProfile(userId)
+    }
+}
+
+/**
+ * My own full profile row, including phone / fcm_token / date_of_birth —
+ * the C3 column revoke (database/migration-c3-complete-2026-12-05.sql)
+ * hides those columns from the base table for everyone, so the only way
+ * to read my own row back is the pingchat_my_profile RPC (SECURITY
+ * DEFINER: it returns only the caller's own row). Falls back to the
+ * public view when the RPC is missing — e.g. the app updated before the
+ * migration ran — in which case phone / DOB come back null.
+ */
+internal suspend fun loadOwnProfile(): Profile? {
+    val client = Supabase.client
+    try {
+        client.postgrest.rpc("pingchat_my_profile").decodeSingleOrNull<Profile>()?.let { return it }
+    } catch (e: Exception) {
+        // RPC missing or failing — fall through to the public view.
+    }
+    return try {
+        val me = client.auth.currentUserOrNull()?.id ?: return null
+        client.from("pingchat_profiles_public").select {
+            filter { eq("id", me) }
+        }.decodeSingleOrNull<Profile>()
+    } catch (e: Exception) {
+        null
     }
 }

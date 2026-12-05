@@ -97,7 +97,7 @@ class GroupRepository {
             val profiles = if (parts.isEmpty()) {
                 emptyMap()
             } else {
-                client.from("pingchat_profiles").select {
+                client.from("pingchat_profiles_public").select {
                     filter { isIn("id", parts.map { it.userId }) }
                 }.decodeList<Profile>().associateBy { it.id }
             }

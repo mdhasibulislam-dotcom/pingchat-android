@@ -33,8 +33,9 @@ class Prefs(context: Context) {
     /**
      * Push notifications ON/OFF (Settings, v3.0.2). Default ON. OFF stops
      * notifications two ways: PingChatMessagingService will not display
-     * them, and the fcm_token is cleared from the profile so senders find
-     * no token to push to. Calls are NOT affected (CallManager, not push).
+     * them, and the fcm_token is cleared from the profile so the send-push
+     * function finds no token to push to. Calls are NOT affected
+     * (CallManager, not push).
      */
     var notificationsEnabled: Boolean
         get() = sp.getBoolean("notifications_enabled", true)

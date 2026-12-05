@@ -271,7 +271,7 @@ class CallRepository {
     suspend fun loadProfilesByIds(ids: List<String>): Map<String, Profile> {
         if (ids.isEmpty()) return emptyMap()
         return try {
-            client.from("pingchat_profiles").select {
+            client.from("pingchat_profiles_public").select {
                 filter { isIn("id", ids.distinct()) }
             }.decodeList<Profile>().associateBy { it.id }
         } catch (e: Exception) {
@@ -297,7 +297,7 @@ class CallRepository {
     /** The other side's profile (for the incoming-call screen). */
     suspend fun loadProfile(userId: String): Profile? {
         return try {
-            client.from("pingchat_profiles").select {
+            client.from("pingchat_profiles_public").select {
                 filter { eq("id", userId) }
             }.decodeSingleOrNull<Profile>()
         } catch (e: Exception) {

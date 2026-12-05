@@ -97,7 +97,7 @@ class ChatRepository {
         val peerProfiles = if (peerIds.isEmpty()) {
             emptyMap()
         } else {
-            client.from("pingchat_profiles").select {
+            client.from("pingchat_profiles_public").select {
                 filter { isIn("id", peerIds) }
             }.decodeList<Profile>().associateBy { it.id }
         }
@@ -177,7 +177,7 @@ class ChatRepository {
                 filter { eq("conversation_id", conversationId) }
             }.decodeList<Participant>()
             if (parts.isEmpty()) return emptyList()
-            client.from("pingchat_profiles").select {
+            client.from("pingchat_profiles_public").select {
                 filter { isIn("id", parts.map { it.userId }) }
             }.decodeList<Profile>()
         } catch (e: Exception) {
@@ -361,7 +361,7 @@ class ChatRepository {
                     neq("user_id", me)
                 }
             }.decodeSingleOrNull<Participant>() ?: return null to null
-            val profile = client.from("pingchat_profiles").select {
+            val profile = client.from("pingchat_profiles_public").select {
                 filter { eq("id", other.userId) }
             }.decodeSingleOrNull<Profile>()
             profile to other.lastReadAt

@@ -301,14 +301,13 @@ object CallManager {
         }
         callRowExists = true
         // WhatsApp-style ring: push the callee even if the app is closed.
-        peer.fcmToken?.let { token ->
-            scope.launch {
-                PushSender.sendPush(
-                    token, myName,
-                    if (kind == "video") "Incoming video call" else "Incoming voice call",
-                    mapOf("type" to "call", "callId" to callId, "kind" to kind)
-                )
-            }
+        // C3: the function looks the callee's token up server-side.
+        scope.launch {
+            PushSender.sendPush(
+                peer.id, myName,
+                if (kind == "video") "Incoming video call" else "Incoming voice call",
+                mapOf("type" to "call", "callId" to callId, "kind" to kind)
+            )
         }
         startNoAnswerTimer(callId)
         return null

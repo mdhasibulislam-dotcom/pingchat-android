@@ -6,7 +6,10 @@ import kotlinx.serialization.Serializable
 /** A user profile (Supabase: pingchat_profiles). v3.1.0 adds cover photo,
  *  city, education, status line, social links, theme colour and the
  *  verified flag (migration-v310-profile.sql). All new fields are
- *  nullable/defaulted, so rows written before the migration still decode. */
+ *  nullable/defaulted, so rows written before the migration still decode.
+ *  C3 (2026-12-05): reads come from pingchat_profiles_public (other
+ *  users) or the pingchat_my_profile RPC (my own row) — phone /
+ *  fcm_token / date_of_birth are null unless the row came from the RPC. */
 @Serializable
 data class Profile(
     @SerialName("id") val id: String,

@@ -1,6 +1,7 @@
 package com.mdhasibulislam.pingchat.data
 
 import android.util.Log
+import io.github.jan.supabase.auth.auth
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -15,13 +16,17 @@ import java.net.URL
  * key kept as a Supabase secret — the key never lives in the app, in
  * chat, or in git. FCM message delivery itself is free; no Blaze needed.
  *
- * C3 NOTE (2026-12-05): this still sends only the publishable key —
- * the function cannot tell WHO is calling, and it looks the
- * recipient's fcm_token up from the request body. The function-side
- * fix (JWT verify + server-side token lookup by recipient ID + rate
- * limit) is dashboard work — the function source is not in this repo.
- * Until then, do NOT hide fcm_token from the client (push would break);
- * see database/migration-security-fix-2026-12-05.sql §5.
+ * C3 (2026-12-05): the function no longer takes a token. The client
+ * sends the RECIPIENT's user id; the function checks the sender may push
+ * to them (accepted friend, shared conversation, or a pending friend
+ * request from the sender) and looks the recipient's fcm_token up
+ * server-side with the service_role key. The call must carry the USER's
+ * session token (Authorization: Bearer <access token>) — the function
+ * rejects the public anon key (role "anon"), so the apikey header stays
+ * the anon key but the Authorization header must be the session token.
+ * GoTrue refreshes the stored session on the app's own requests, so by
+ * the time a push is sent (right after a message/call/request) the token
+ * is fresh; when there is no session the push is skipped (best-effort).
  */
 object PushSender {
     private const val TAG = "PushSender"
@@ -34,17 +39,27 @@ object PushSender {
     private const val MAX_ATTEMPTS = 3
 
     suspend fun sendPush(
-        token: String,
+        recipientId: String,
         title: String,
         body: String,
         data: Map<String, String> = emptyMap()
     ): Boolean {
         return withContext(Dispatchers.IO) {
+            // No session (signed out, or the session has not restored yet)
+            // means no push — the function would 401 anyway.
+            val accessToken = try {
+                Supabase.client.auth.currentAccessTokenOrNull()
+            } catch (e: Exception) {
+                null
+            } ?: run {
+                Log.w(TAG, "send-push: no session, skipping")
+                return@withContext false
+            }
             var lastError: Exception? = null
             repeat(MAX_ATTEMPTS) { attempt ->
                 try {
                     val payload = JSONObject().apply {
-                        put("token", token)
+                        put("recipientId", recipientId)
                         put("title", title)
                         put("body", body)
                         put("data", JSONObject(data))
@@ -53,7 +68,7 @@ object PushSender {
                         requestMethod = "POST"
                         setRequestProperty("Content-Type", "application/json")
                         setRequestProperty("apikey", Supabase.ANON_KEY)
-                        setRequestProperty("Authorization", "Bearer ${Supabase.ANON_KEY}")
+                        setRequestProperty("Authorization", "Bearer $accessToken")
                         doOutput = true
                         connectTimeout = 10_000
                         readTimeout = 10_000
@@ -64,9 +79,9 @@ object PushSender {
                     val code = conn.responseCode
                     conn.disconnect()
                     if (code in 200..299) return@withContext true
-                    // 4xx (bad token, bad request) never heals on retry.
+                    // 4xx (not allowed, no token, bad request) never heals on retry.
                     if (code in 400..499) {
-                        Log.w(TAG, "send-push rejected ($code) for token ${token.take(8)}…")
+                        Log.w(TAG, "send-push rejected ($code) for recipient ${recipientId.take(8)}…")
                         return@withContext false
                     }
                     Log.w(TAG, "send-push failed ($code), attempt ${attempt + 1}/$MAX_ATTEMPTS")

@@ -394,29 +394,25 @@ class AuthRepository {
      */
     suspend fun ensureProfile(user: UserInfo): Profile? {
         val client = Supabase.client
-        val existing = try {
-            client.from("pingchat_profiles").select {
-                filter { eq("id", user.id) }
-            }.decodeSingleOrNull<Profile>()
-        } catch (e: Exception) {
-            null
-        }
+        // C3 (2026-12-05): my own row comes from the pingchat_my_profile
+        // RPC (full columns incl. phone / DOB) — see loadOwnProfile.
+        val existing = loadOwnProfile()
         val meta: JsonObject = user.userMetadata ?: buildJsonObject {}
         val avatar = meta["avatar_url"]?.jsonPrimitive?.contentOrNull
             ?: meta["picture"]?.jsonPrimitive?.contentOrNull
             ?: ""
         if (existing != null) {
             if (existing.avatarUrl.isNullOrBlank() && avatar.isNotBlank()) {
-                return try {
+                try {
                     client.from("pingchat_profiles").update(
                         { set("avatar_url", avatar) }
                     ) {
                         filter { eq("id", user.id) }
-                        select()
-                    }.decodeSingleOrNull<Profile>() ?: existing
+                    }
                 } catch (e: Exception) {
-                    existing
+                    return existing
                 }
+                return loadOwnProfile() ?: existing
             }
             return existing
         }
@@ -428,7 +424,10 @@ class AuthRepository {
         // v3.2.2: date of birth from the sign-up metadata (ISO yyyy-MM-dd).
         val dateOfBirth = meta["date_of_birth"]?.jsonPrimitive?.contentOrNull
             ?.takeIf { it.isNotBlank() }
-        val inserted = try {
+        try {
+            // C3 (2026-12-05): no RETURNING * on insert either — the
+            // column revoke hides phone / fcm_token / DOB, so a bare
+            // select() fails and the whole insert with it.
             client.from("pingchat_profiles").insert(
                 buildJsonObject {
                     put("id", user.id)
@@ -437,19 +436,13 @@ class AuthRepository {
                     if (avatar.isNotBlank()) put("avatar_url", avatar)
                     if (dateOfBirth != null) put("date_of_birth", dateOfBirth)
                 }
-            ) { select() }.decodeSingleOrNull<Profile>()
+            )
         } catch (e: Exception) {
-            null
+            // Insert failed (e.g. a race with another sign-in) — fall
+            // through to the re-select below.
         }
-        if (inserted != null) return inserted
         // Race with another sign-in — re-select before giving up.
-        return try {
-            client.from("pingchat_profiles").select {
-                filter { eq("id", user.id) }
-            }.decodeSingleOrNull<Profile>()
-        } catch (e: Exception) {
-            null
-        }
+        return loadOwnProfile()
     }
 
     private suspend fun usernameForNewUser(user: UserInfo, meta: JsonObject): String {

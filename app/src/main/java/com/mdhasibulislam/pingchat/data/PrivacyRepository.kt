@@ -454,7 +454,7 @@ class PrivacyRepository {
         val ids = loadBlockedUserIds()
         if (ids.isEmpty()) return emptyList()
         return try {
-            client.from("pingchat_profiles").select {
+            client.from("pingchat_profiles_public").select {
                 filter { isIn("id", ids) }
                 order("full_name", Order.ASCENDING)
             }.decodeList<Profile>()

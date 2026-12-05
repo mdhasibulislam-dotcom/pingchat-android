@@ -48,10 +48,11 @@ class PingChatMessagingService : FirebaseMessagingService() {
         super.onMessageReceived(message)
         // v3.0.2: notifications toggle (Settings) — OFF means do not show
         // anything at all. The fcm_token is also cleared while OFF (see
-        // ProfileViewModel.setNotificationsEnabled), so senders should not
-        // push in the first place; this is the second layer, for any push
-        // that still arrives. Calls are NOT gated here — CallManager
-        // handles incoming calls, not this toggle.
+        // ProfileViewModel.setNotificationsEnabled), so the send-push
+        // function has no token to push to in the first place; this is
+        // the second layer, for any push that still arrives. Calls are
+        // NOT gated here — CallManager handles incoming calls, not this
+        // toggle.
         // v3.1.1: a call push must reach the ringing UI even when the
         // notifications toggle is OFF (calls are not gated by it) and
         // even when the app is already open — route it to CallManager
