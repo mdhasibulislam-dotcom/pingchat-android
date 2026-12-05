@@ -20,7 +20,7 @@ data class Profile(
     @SerialName("phone") val phone: String? = null,
     @SerialName("fcm_token") val fcmToken: String? = null,
     @SerialName("is_public") val isPublic: Boolean = true,
-    @SerialName("online") val online: Boolean = false,
+    @SerialName("online") val online: Boolean? = null,
     @SerialName("last_seen") val lastSeen: String? = null,
     @SerialName("created_at") val createdAt: String = "",
     @SerialName("updated_at") val updatedAt: String = "",
