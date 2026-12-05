@@ -7,6 +7,10 @@ on:
     branches: [ "main" ]
   workflow_dispatch:
 
+# Least privilege: this workflow only reads the repo (2026-12-05).
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -14,6 +18,7 @@ jobs:
     # (ANDROID_HOME=/usr/local/lib/android/sdk). Do NOT use
     # android-actions/setup-android: it runs `sdkmanager tools` and the
     # `tools` package no longer exists, so it fails with exit code 1.
+    timeout-minutes: 30
     env:
       ANDROID_HOME: /usr/local/lib/android/sdk
       ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
@@ -26,9 +31,18 @@ jobs:
         with:
           java-version: '17'
           distribution: 'temurin'
+          cache: gradle
 
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
+
+      - name: Lint
+        # Non-blocking for now: the codebase predates lint being wired
+        # up, so findings must not fail the build until triaged.
+        # (2026-12-05: added by the security-fix pass; flip
+        # continue-on-error to false once lint is clean.)
+        run: ./gradlew lintDebug --stacktrace
+        continue-on-error: true
 
       - name: Build debug APK
         run: ./gradlew assembleDebug --stacktrace
