@@ -2,10 +2,12 @@
 -- Target: https://tjsalnhtuqqigyhvgpnb.supabase.co ("hasibulialam's Project")
 -- Run in: Supabase Dashboard > SQL Editor > New query. IDEMPOTENT — safe to run again.
 --
--- WHY THE `pingchat_` PREFIX: this project is shared with the MCQ exam app,
--- which already has tables named profiles, questions, subjects, etc. (including
--- a `profiles` table). Every PingChat table is prefixed so nothing collides
--- and nothing of the exam app is touched.
+-- WHY THE `pingchat_` PREFIX: every PingChat table is prefixed so
+-- nothing collides with anything else in the project. (An old version
+-- of this comment said the project was shared with the MCQ exam app —
+-- that ended 2026-11-19, when the MCQ tables were deleted from here,
+-- and the MCQ app moved to its own Supabase project on 2026-12-04.
+-- C7 of the 2026-12-05 audit is therefore outdated; nothing to do.)
 --
 -- WHAT THIS CREATES: profiles, conversations (+ participants), messages,
 -- message_reactions, friendships, calls, blocks, reports; RLS policies;
@@ -19,8 +21,7 @@
 --   already-deployed `send-push` Edge Function (PushSender.kt). Do NOT add
 --   a database trigger that calls send-push or messages would notify twice.
 -- - No auto-create-profile trigger on auth.users. The app creates the
---   profile row on sign-in (ensureProfile). A trigger would also create
---   PingChat profile rows for the exam app's users, who share this project.
+--   profile row on sign-in (ensureProfile).
 -- - No data migration. Fresh start: old Firebase users/data are dropped.
 -- - Typing + call signaling use Realtime Broadcast channels (no tables),
 --   as the v1 Android app did. That also removes the M3 bug class
@@ -780,10 +781,11 @@ CREATE POLICY "pingchat_photo_delete_own" ON storage.objects
 
 -- ============================================================
 -- DONE. Verify in the dashboard:
---   Database > Tables: 9 new pingchat_* tables (plus the exam app's 6).
+--   Database > Tables: 9 new pingchat_* tables.
 --   Authentication > Policies: each table shows its policies above.
 --   Storage: 3 buckets (avatars, voice-messages, chat-photos).
 --   Database > Replication: the 6 pingchat_* tables are listed.
--- The app (v3.0.0) connects with the publishable key already in
--- PushSender.kt and the project URL https://tjsalnhtuqqigyhvgpnb.supabase.co
+-- The app connects with the publishable key already in
+-- data/SupabaseClient.kt and the project URL
+-- https://tjsalnhtuqqigyhvgpnb.supabase.co
 -- ============================================================
