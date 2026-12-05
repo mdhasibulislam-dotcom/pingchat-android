@@ -48,13 +48,16 @@ jobs:
         # 2026-12-05: app/debug.keystore was deleted from the repo (it
         # was a public, well-known debug key — Claude audit M11). The
         # build still signs with it (see app/build.gradle.kts), so CI
-        # restores a NEW private key from the DEBUG_KEYSTORE_B64
-        # repository secret. The key itself never lives in the repo.
-        # tr -cd strips any stray whitespace/junk that may have crept
-        # into the stored value; keytool then proves the restored file
-        # is a real keystore before the build signs with it.
+        # restores it from the encrypted copy debug.keystore.enc at the
+        # repo root (openssl AES-256-CBC, salted, PBKDF2). Only the
+        # short passphrase lives in the DEBUG_KEYSTORE_PASS repository
+        # secret — the 3.5 KB base64 value kept getting mangled when
+        # pasted into a secret, so the key now travels as a file
+        # upload instead (byte-exact). keytool then proves the
+        # restored file is a real keystore before the build signs
+        # with it.
         run: |
-          echo "${{ secrets.DEBUG_KEYSTORE_B64 }}" | tr -cd 'A-Za-z0-9+/=' | base64 -d > app/debug.keystore
+          openssl enc -d -aes-256-cbc -salt -pbkdf2 -in debug.keystore.enc -out app/debug.keystore -pass pass:"${{ secrets.DEBUG_KEYSTORE_PASS }}"
           keytool -list -keystore app/debug.keystore -storepass android -alias androiddebugkey
 
       - name: Build debug APK
