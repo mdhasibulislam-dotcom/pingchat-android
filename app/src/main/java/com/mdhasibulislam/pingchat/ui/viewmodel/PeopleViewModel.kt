@@ -256,23 +256,20 @@ class PeopleViewModel : ViewModel() {
      * Friend-request push (v3.0.2): tell the recipient a request arrived.
      * Best-effort only — a failed push must never fail the request itself,
      * same as the chat-message push in ChatViewModel.notifyPeer and the
-     * call push in CallManager. The recipient's fcm_token comes from their
-     * profile (directory cache first, fresh load as fallback);
+     * call push in CallManager. C3: the function looks the recipient's
+     * token up server-side and only delivers it when I have a pending
+     * request to them, so no profile/token read is needed here;
      * PushSender.sendPush swallows its own errors and returns false.
      */
     private fun notifyRecipient(userId: String) {
         viewModelScope.launch {
-            val recipient = _users.value.firstOrNull { it.id == userId }
-                ?: repo.loadProfile(userId)
-                ?: return@launch
-            val token = recipient.fcmToken ?: return@launch
             val myName = SessionManager.profile.value?.fullName?.ifBlank {
                 SessionManager.profile.value?.username
             } ?: "PingChat"
             val myId = repo.myId() ?: return@launch
             val myAvatar = SessionManager.profile.value?.avatarUrl ?: ""
             PushSender.sendPush(
-                token,
+                userId,
                 "$myName sent you a friend request",
                 "Tap to view and respond",
                 mapOf(

@@ -289,11 +289,11 @@ class ProfileViewModel : ViewModel() {
      * Notifications ON/OFF (Settings, v3.0.2) — the token layer of the
      * toggle. The preference itself is saved by SettingsScreen (Prefs);
      * this syncs pingchat_profiles.fcm_token with it: OFF clears the token
-     * so senders' PushSender calls find no token (every sender does
-     * `peer.fcmToken ?: return` / `?.let`), ON re-saves the current FCM
-     * token. Best-effort: a failed write never blocks the toggle — the
-     * persisted preference + the display gate in PingChatMessagingService
-     * still hold. Calls are NOT affected (CallManager, not push).
+     * so the send-push function's server-side lookup finds no token to
+     * push to, ON re-saves the current FCM token. Best-effort: a failed
+     * write never blocks the toggle — the persisted preference + the
+     * display gate in PingChatMessagingService still hold. Calls are NOT
+     * affected (CallManager, not push).
      */
     fun setNotificationsEnabled(enabled: Boolean) {
         viewModelScope.launch {

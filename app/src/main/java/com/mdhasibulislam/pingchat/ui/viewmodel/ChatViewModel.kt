@@ -330,16 +330,15 @@ class ChatViewModel(private val conversationId: String) : ViewModel() {
                 for (member in members) {
                     val profile = member.profile ?: continue
                     if (profile.id == myId) continue
-                    val token = profile.fcmToken ?: continue
                     PushSender.sendPush(
-                        token, "$myName in $title", preview,
+                        profile.id, "$myName in $title", preview,
                         mapOf("type" to "message", "conversationId" to conversationId)
                     )
                 }
             } else {
-                val token = _peer.value?.fcmToken ?: return@launch
+                val peerId = _peer.value?.id ?: return@launch
                 PushSender.sendPush(
-                    token, myName, preview,
+                    peerId, myName, preview,
                     mapOf("type" to "message", "conversationId" to conversationId)
                 )
             }
