@@ -82,7 +82,6 @@ fun VoiceMessageBubble(
     val playback by VoicePlaybackManager.state.collectAsState()
     val probedDurations by VoicePlaybackManager.durations.collectAsState()
 
-    val url = message.mediaUrl ?: ""
     val active = playback.messageId == message.id
     val durationMs = when {
         active && playback.durationMs > 0 -> playback.durationMs
@@ -94,8 +93,10 @@ fun VoiceMessageBubble(
     val progress = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
 
     // Probe the total time once, so the bubble shows it before first play.
-    LaunchedEffect(message.id, url) {
-        if (url.isNotBlank()) VoicePlaybackManager.ensureDuration(message.id, url)
+    // C1 (2026-12-05): the message-based probe resolves a fresh signed
+    // URL first — the list's stored URL may be expired.
+    LaunchedEffect(message.id) {
+        VoicePlaybackManager.ensureDuration(message)
     }
 
     val playedColor = if (mine) colors.bubbleMeText else Emerald
@@ -112,7 +113,9 @@ fun VoiceMessageBubble(
                 )
             } else {
                 IconButton(
-                    onClick = { VoicePlaybackManager.toggle(message.id, url, conversationId) },
+                    // C1 (2026-12-05): the message-based toggle resolves
+                    // a fresh signed URL before playing.
+                    onClick = { VoicePlaybackManager.toggleMessage(message, conversationId) },
                     modifier = Modifier.size(36.dp)
                 ) {
                     Icon(
