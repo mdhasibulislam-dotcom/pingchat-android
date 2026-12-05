@@ -149,14 +149,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // M5 (2026-12-05): no screenshots / screen recordings in the
-        // app — chats, photos and stories must not leak through the
-        // recent-apps thumbnail or a screen capture. (View-once itself
-        // is gone since v3.1.0, but the content is still private.)
-        window.setFlags(
-            WindowManager.LayoutParams.FLAG_SECURE,
-            WindowManager.LayoutParams.FLAG_SECURE
-        )
+        // স্ক্রিনশট ব্লক তুলে দেওয়া হয়েছে (2026-12-05, Hasibul-এর
+        // সিদ্ধান্ত): আগে M5 ফিক্সে FLAG_SECURE দেওয়া ছিল, এখন আর
+        // স্ক্রিনশট/স্ক্রিন রেকর্ডিংয়ে বাধা নেই।
 
         // Notification tap / Open chat action carries the chat to open.
         intent.getStringExtra("conversationId")?.let { openChatIdState.value = it }
