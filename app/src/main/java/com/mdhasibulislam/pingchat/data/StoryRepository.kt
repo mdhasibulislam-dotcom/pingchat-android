@@ -150,10 +150,11 @@ class StoryRepository(private val context: Context? = null) {
     }
 
     /**
-     * How many people viewed a story — via the SECURITY DEFINER
-     * pingchat_story_view_count() RPC, so a non-owner sees the COUNT
-     * (the "128 views" label on someone else's story) without seeing
-     * WHO viewed. Falls back to 0 when the migration is not run yet.
+     * How many people viewed a story — OWNER ONLY. The SECURITY
+     * DEFINER pingchat_story_view_count() RPC returns the count only
+     * to the story owner (0 for everyone else), so viewers never see
+     * a count on someone else's story. Falls back to 0 when the
+     * migration is not run yet.
      */
     suspend fun loadViewCount(storyId: String): Int {
         return try {
@@ -465,25 +466,40 @@ class StoryRepository(private val context: Context? = null) {
         val channel = try {
             RealtimeChannels.get("stories-feed") {
                 client.realtime.channel("stories-feed") { isPrivate = true }
-            }.also {
-                RealtimeChannels.ensureSubscribed("stories-feed")
             }
         } catch (e: Exception) {
             close(e)
             return@callbackFlow
         }
+        // v3.2.8: create the postgres-change flows BEFORE subscribing.
+        // Verified in realtime-kt 3.9.0 (bytecode): creating a flow
+        // registers its filter in the channel's join config
+        // (addPostgresChange runs at flow creation), and the join payload
+        // is built from the filters registered so far — nothing re-sends
+        // the join when a filter is added later. A filter created AFTER
+        // the join never reaches the server until the socket reconnects,
+        // so the feed missed new stories until then. (The old code
+        // subscribed first, then created the flows — the same bug the
+        // docs warn about: flows first, then subscribe.)
+        val changes = merge(
+            channel.postgresChangeFlow<PostgresAction.Insert>("public") {
+                table = "pingchat_stories"
+            },
+            channel.postgresChangeFlow<PostgresAction.Update>("public") {
+                table = "pingchat_stories"
+            },
+            channel.postgresChangeFlow<PostgresAction.Delete>("public") {
+                table = "pingchat_stories"
+            }
+        )
+        try {
+            RealtimeChannels.ensureSubscribed("stories-feed")
+        } catch (e: Exception) {
+            // Subscribe failed — the initial load below still runs; the
+            // next collection retries the subscribe.
+        }
         val job = scope.launch {
-            merge(
-                channel.postgresChangeFlow<PostgresAction.Insert>("public") {
-                    table = "pingchat_stories"
-                },
-                channel.postgresChangeFlow<PostgresAction.Update>("public") {
-                    table = "pingchat_stories"
-                },
-                channel.postgresChangeFlow<PostgresAction.Delete>("public") {
-                    table = "pingchat_stories"
-                }
-            ).collect {
+            changes.collect {
                 trySend(loadStoryGroups())
             }
         }
