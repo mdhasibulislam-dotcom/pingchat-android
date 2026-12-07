@@ -5,10 +5,13 @@ import io.github.jan.supabase.annotations.SupabaseInternal
 import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.postgrest.from
 import io.github.jan.supabase.postgrest.query.Order
+import io.github.jan.supabase.realtime.PostgresAction
 import io.github.jan.supabase.realtime.RealtimeChannel
 import io.github.jan.supabase.realtime.broadcast
 import io.github.jan.supabase.realtime.broadcastFlow
 import io.github.jan.supabase.realtime.channel
+import io.github.jan.supabase.realtime.decodeRecordOrNull
+import io.github.jan.supabase.realtime.postgresChangeFlow
 import io.github.jan.supabase.realtime.realtime
 import java.time.Instant
 import kotlinx.coroutines.delay
@@ -19,24 +22,33 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 /**
  * Calls: the `pingchat_calls` table (call history + status) + Realtime
- * Broadcast signaling (v3.0.0).
+ * Broadcast signaling (v3.0.0) on per-call channels (v3.2.8 R1).
  *
- * Signaling runs on channels `calls:<userId>` — I receive call-offer /
- * call-answer / ice-candidate / call-decline / call-end on MY channel, and
- * send each signal to the PEER's channel. There is no document that must
- * exist first, so the v2 M3 bug (the caller's first ICE candidates lost
- * while the call doc did not exist yet) cannot happen: the peer channel is
- * subscribed before the first candidate is sent.
+ * Signaling runs on channels `call:<callId>` — one private topic per
+ * call, so a broadcast can only ever reach the two parties of THAT
+ * call. The old `calls:<userId>` topic (any logged-in user could listen
+ * in) is gone. Answers, ICE candidates and end/decline signals are
+ * broadcasts on the call's channel; the OFFER is the pingchat_calls row
+ * itself, discovered by the callee via postgres_changes on
+ * pingchat_calls (RLS-protected: the SELECT policy only lets a user see
+ * rows where they are caller or callee) + the 10s ringing sweep + the
+ * FCM push for a closed app.
  *
  * The calls row is still written (ringing + offer SDP, then status
  * updates) so call history exists and so a callee whose app was closed
  * can still find a ringing call when it opens (see incomingOfferFlow).
+ *
+ * Early ICE candidates (generated while createOffer runs, before the
+ * row exists) are BUFFERED in the repository and flushed once the row
+ * is ready — markCallRowReady() is called by insertCall (caller) and
+ * by onOffer (callee, after the row is verified). A candidate sent
+ * before the row exists can never reach a peer that does not know the
+ * callId yet, so queuing is the only correct behaviour.
  */
 class CallRepository {
     private val client get() = Supabase.client
@@ -72,25 +84,54 @@ class CallRepository {
     /** One ICE server entry (urls + optional TURN username/credential). */
     data class IceServer(val urls: String, val username: String? = null, val credential: String? = null)
 
-    /** callId -> peer user id, so signals know where to go. */
-    private val callPeers = mutableMapOf<String, String>()
+    /** Call ids whose pingchat_calls row exists (insertCall succeeded for
+     *  the caller, or the offer arrived + was verified for the callee).
+     *  Outgoing ICE candidates for a call NOT in this set are buffered
+     *  in [pendingOutgoingCandidates] and flushed by [markCallRowReady]
+     *  — see the class KDoc. Guarded by synchronised blocks: sendCandidate
+     *  is called from WebRTC's observer threads via CallManager's scope. */
+    private val rowReadyCalls = mutableSetOf<String>()
+    private val pendingOutgoingCandidates = mutableMapOf<String, MutableList<IceCandidateJson>>()
 
-    /** Serialises joins of my own channel: the offer, cancel and
-     *  per-call flows all call myChannel() concurrently, and without
+    /** Serialises joins of one call channel: the answer, candidate and
+     *  status flows all call callChannel() concurrently, and without
      *  this one could drop the channel as "not subscribed" while
      *  another was still mid-join. */
-    private val myChannelMutex = Mutex()
+    private val callChannelMutex = Mutex()
 
-    /** Remember the peer for a call before the first ICE candidate exists (M3). */
-    fun setCallPeer(callId: String, peerId: String) {
-        callPeers[callId] = peerId
+    /**
+     * The pingchat_calls row for [callId] exists now — flush any ICE
+     * candidates that were generated before it did (caller: insertCall
+     * just succeeded; callee: the offer was verified against the row).
+     * Safe to call twice; a second call is a no-op.
+     */
+    suspend fun markCallRowReady(callId: String) {
+        val queued = synchronized(pendingOutgoingCandidates) {
+            rowReadyCalls.add(callId)
+            pendingOutgoingCandidates.remove(callId)?.toList().orEmpty()
+        }
+        queued.forEach { sendCandidateNow(callId, it) }
+    }
+
+    /** Forget one call's row-ready state + queued candidates (call ended). */
+    fun clearCall(callId: String) {
+        synchronized(pendingOutgoingCandidates) {
+            rowReadyCalls.remove(callId)
+            pendingOutgoingCandidates.remove(callId)
+        }
     }
 
     // ---------- calls table ----------
 
     /**
-     * Create the ringing call row with the caller's SDP offer, then
-     * broadcast the offer to the callee. Returns the row (null on failure).
+     * Create the ringing call row with the caller's SDP offer. Returns
+     * the row (null on failure).
+     *
+     * R1 (v3.2.8): the row IS the offer — no broadcast is sent. The
+     * callee discovers it via postgres_changes on pingchat_calls (live)
+     * + the ringing sweep (app opened later) + the FCM push (app
+     * closed). On success the row is marked ready, flushing any ICE
+     * candidates generated during createOffer.
      */
     suspend fun insertCall(
         callId: String,
@@ -101,7 +142,6 @@ class CallRepository {
         callerName: String,
         offer: SdpJson
     ): CallRow? {
-        callPeers[callId] = calleeId
         val row = try {
             client.from("pingchat_calls").insert(
                 buildJsonObject {
@@ -121,22 +161,7 @@ class CallRepository {
         } catch (e: Exception) {
             null
         }
-        if (row != null) {
-            // Ring the callee even if their app is open: the broadcast is
-            // the live offer. (The FCM push in CallManager covers a
-            // closed app; the sweep in incomingOfferFlow covers the rest.)
-            sendToPeer(
-                calleeId,
-                "call-offer",
-                CallOfferPayload(
-                    callId = callId,
-                    conversationId = conversationId,
-                    from = CallPeerInfo(callerId, callerName),
-                    kind = kind,
-                    sdp = offer
-                )
-            )
-        }
+        if (row != null) markCallRowReady(callId)
         return row
     }
 
@@ -305,9 +330,9 @@ class CallRepository {
         }
     }
 
-    // ---------- signaling transport (Realtime Broadcast) ----------
+    // ---------- signaling transport (Realtime Broadcast, R1) ----------
 
-    /** My own channel: I receive call-offer/answer/candidates on `calls:<myId>`.
+    /** One private channel per call: `call:<callId>`.
      *  The join is CONFIRMED (block = true waits for the server's
      *  SUBSCRIBED reply) and VERIFIED: RealtimeChannels marks a channel
      *  subscribed even when its 10s join times out (withTimeoutOrNull
@@ -317,17 +342,13 @@ class CallRepository {
      *  drops the channel and retries, so the next attempt really
      *  re-joins; null after 3 attempts means the callers retry later
      *  instead of collecting on a dead channel.
-     *  C6 (2026-12-05): private channel — realtime.messages RLS applies
-     *  (see migration-security-fix-2026-12-05.sql §8). NOTE: the calls
-     *  topic policy is deliberately permissive (any authenticated user
-     *  may join/send — the caller sends ICE candidates before the call
-     *  row exists, so a party-only policy would drop them, the old M3
-     *  bug). The real anti-spoofing is CallManager's DB-row check on
-     *  offers + the callId/from checks on answers/candidates. */
-    private suspend fun myChannel(): RealtimeChannel? {
-        val me = myId() ?: return null
-        val name = "calls:$me"
-        return myChannelMutex.withLock {
+     *  R1 (v3.2.8): the topic is per-call, not per-user — a broadcast
+     *  on it can only ever reach the two parties of this call. Both
+     *  sides subscribe to the SAME channel name (the callee learns the
+     *  callId from the calls row), so no peer id is needed to route. */
+    private suspend fun callChannel(callId: String): RealtimeChannel? {
+        val name = "call:$callId"
+        return callChannelMutex.withLock {
             repeat(3) { attempt ->
                 val channel = RealtimeChannels.get(name) {
                     client.realtime.channel(name) { isPrivate = true }
@@ -342,41 +363,16 @@ class CallRepository {
     }
 
     /**
-     * The peer's channel, subscribed before use. subscribe() waits until
-     * the channel is joined (or fails) so the first signals are not lost
-     * on a fresh channel. A failed channel is never cached.
-     * C6 (2026-12-05): private channel (same note as myChannel). */
-    private suspend fun peerChannel(peerId: String): RealtimeChannel? {
-        val name = "calls:$peerId"
-        val channel = RealtimeChannels.get(name) {
-            client.realtime.channel(name) { isPrivate = true }
-        }
-        val ok = withTimeoutOrNull(10_000) {
-            try {
-                RealtimeChannels.ensureSubscribed(name)
-                true
-            } catch (e: Exception) {
-                false
-            }
-        } ?: false
-        if (!ok) {
-            RealtimeChannels.drop(name)
-            return null
-        }
-        return channel
-    }
-
-    /**
-     * Send one signal to the peer. On failure the cached channel is dropped
-     * and retried once on a fresh channel (a mobile connection drop can
-     * leave a dead cached channel); returns false only if both fail.
+     * Send one signal on this call's channel. On failure the cached
+     * channel is dropped and retried once on a fresh channel (a mobile
+     * connection drop can leave a dead cached channel); returns false
+     * only if both fail.
      */
-    private suspend fun sendToPeer(peerId: String, event: String, payload: Any): Boolean {
+    private suspend fun sendToCall(callId: String, event: String, payload: Any): Boolean {
         suspend fun attempt(): Boolean {
-            val channel = peerChannel(peerId) ?: return false
+            val channel = callChannel(callId) ?: return false
             return try {
                 when (payload) {
-                    is CallOfferPayload -> channel.broadcast(event, payload)
                     is CallAnswerPayload -> channel.broadcast(event, payload)
                     is IceCandidatePayload -> channel.broadcast(event, payload)
                     is CallSignalPayload -> channel.broadcast(event, payload)
@@ -388,7 +384,7 @@ class CallRepository {
             }
         }
         if (attempt()) return true
-        RealtimeChannels.drop("calls:$peerId")
+        RealtimeChannels.drop("call:$callId")
         return attempt()
     }
 
@@ -398,9 +394,11 @@ class CallRepository {
      *  the offer already carries the real name (insertCall). */
     private fun myPeerInfo(): CallPeerInfo = CallPeerInfo(myId() ?: "", "")
 
-    /** Callee: the callee's SDP answer for one call. Returns false when it could not be sent. */
+    /** Callee: the callee's SDP answer for one call. Returns false when it could not be sent.
+     *  R1: the answer travels on the call's own channel; the row update
+     *  is kept as well (call history + the caller's postgres_changes
+     *  watcher could read it, but the broadcast is the live path). */
     suspend fun sendAnswer(callId: String, answer: SdpJson): Boolean {
-        val peerId = callPeers[callId] ?: return false
         // Save the answer on the call row too (call history), best-effort.
         try {
             client.from("pingchat_calls").update({
@@ -413,22 +411,36 @@ class CallRepository {
             }
         } catch (e: Exception) {
         }
-        return sendToPeer(peerId, "call-answer", CallAnswerPayload(callId, answer, myPeerInfo()))
+        return sendToCall(callId, "call-answer", CallAnswerPayload(callId, answer, myPeerInfo()))
     }
 
-    /** One ICE candidate for the peer (broadcast — no document needed, M3). */
+    /**
+     * One ICE candidate for the peer (broadcast on the call's channel).
+     * R1: if the call row does not exist yet (candidates generated
+     * during createOffer, before insertCall), the candidate is QUEUED
+     * and flushed by markCallRowReady() — the peer cannot know this
+     * callId before the row exists, so sending now would lose it.
+     */
     suspend fun sendCandidate(callId: String, candidate: IceCandidateJson) {
-        val peerId = callPeers[callId] ?: return
-        sendToPeer(peerId, "ice-candidate", IceCandidatePayload(callId, candidate, myPeerInfo()))
+        val ready = synchronized(pendingOutgoingCandidates) {
+            if (callId in rowReadyCalls) true
+            else {
+                pendingOutgoingCandidates.getOrPut(callId) { mutableListOf() }.add(candidate)
+                false
+            }
+        }
+        if (ready) sendCandidateNow(callId, candidate)
+    }
+
+    /** Broadcast one queued/ready candidate on the call's channel. */
+    private suspend fun sendCandidateNow(callId: String, candidate: IceCandidateJson) {
+        sendToCall(callId, "ice-candidate", IceCandidatePayload(callId, candidate, myPeerInfo()))
     }
 
     /** Tell the other side the call ended/declined (broadcast + row status). */
     suspend fun sendCallEnd(callId: String, status: String) {
-        val peerId = callPeers[callId]
-        if (peerId != null) {
-            val event = if (status == "declined") "call-decline" else "call-end"
-            sendToPeer(peerId, event, CallSignalPayload(callId, myPeerInfo()))
-        }
+        val event = if (status == "declined") "call-decline" else "call-end"
+        sendToCall(callId, event, CallSignalPayload(callId, myPeerInfo()))
         try {
             client.from("pingchat_calls").update({
                 set("status", status)
@@ -442,54 +454,85 @@ class CallRepository {
 
     /** Drop every call channel (sign-out). */
     suspend fun closeChannels() {
-        RealtimeChannels.dropPrefix("calls:")
-        callPeers.clear()
+        RealtimeChannels.dropPrefix("call:")
+        RealtimeChannels.dropPrefix("calls-")
+        synchronized(pendingOutgoingCandidates) {
+            rowReadyCalls.clear()
+            pendingOutgoingCandidates.clear()
+        }
     }
 
-    // ---------- incoming-signal flows on my own channel ----------
+    // ---------- incoming-signal flows (R1, v3.2.8) ----------
 
     /**
      * Ringing calls for me (callee side). Emits one offer per new call.
-     * Broadcasts arrive live; the sweep below also catches a call that
-     * started while this app was closed (push tap opens the app after the
-     * broadcast already went out) — any still-ringing row for me from the
-     * last 7 days is emitted once when collection starts if it is still
-     * inside the 30s ring window, or marked missed (with a history entry)
-     * if the ring already timed out while the app was closed.
+     *
+     * R1: the offer is discovered via postgres_changes INSERT on
+     * pingchat_calls (filter callee_id = me, RLS-protected) on the
+     * `calls-offers` channel — there is NO call-offer broadcast any
+     * more. The flow object is created BEFORE subscribing (the join
+     * payload is built from the filters registered so far — a filter
+     * created after the join never reaches the server). The 10s sweep
+     * below also catches a call that started while this app was closed
+     * (push tap opens the app after the live event already went out) —
+     * any still-ringing row for me from the last 7 days is emitted once
+     * when collection starts if it is still inside the 30s ring window,
+     * or marked missed (with a history entry) if the ring already timed
+     * out while the app was closed.
      *
      * The flow NEVER completes while the caller collects it: if the
      * channel cannot be joined yet it retries instead of returning
      * (a completed flow used to end the incoming-call watch silently
      * for the rest of the session), and the still-ringing rows are
-     * re-swept every 10s as a safety net — broadcast is fire-and-forget,
-     * and a call push tapped while the app was already open never
-     * re-rings on its own (the push only shows a notification; the
-     * row is the truth). Duplicate offers are de-duplicated by callId.
+     * re-swept every 10s as a safety net. Duplicate offers are
+     * de-duplicated by callId.
      */
     @OptIn(SupabaseInternal::class)
     fun incomingOfferFlow(): Flow<CallOfferPayload> = flow {
         val seen = mutableSetOf<String>()
         suspend fun emitOffer(payload: CallOfferPayload) {
-            callPeers[payload.callId] = payload.from.id
             if (seen.add(payload.callId)) emit(payload)
         }
+        val me = myId() ?: return@flow
         while (true) {
             sweepRingingOffers().forEach { emitOffer(it) }
-            val channel = myChannel()
+            // Create the change flow BEFORE subscribing (see KDoc).
+            val channel = try {
+                RealtimeChannels.get("calls-offers") {
+                    client.realtime.channel("calls-offers") { isPrivate = true }
+                }
+            } catch (e: Exception) {
+                null
+            }
             if (channel == null) {
+                delay(5_000)
+                continue
+            }
+            val inserts = channel.postgresChangeFlow<PostgresAction.Insert>("public") {
+                table = "pingchat_calls"
+                filter = "callee_id=eq.$me"
+            }
+            try {
+                RealtimeChannels.ensureSubscribed("calls-offers")
+            } catch (e: Exception) {
+            }
+            if (channel.status.value != RealtimeChannel.Status.SUBSCRIBED) {
+                RealtimeChannels.drop("calls-offers")
                 delay(5_000)
                 continue
             }
             try {
                 merge(
-                    channel.broadcastFlow<CallOfferPayload>("call-offer"),
+                    inserts.map { },
                     flow {
                         while (true) {
                             delay(10_000)
-                            sweepRingingOffers().forEach { emit(it) }
+                            emit(Unit)
                         }
                     }
-                ).collect { emitOffer(it) }
+                ).collect {
+                    sweepRingingOffers().forEach { emitOffer(it) }
+                }
             } catch (e: Exception) {
                 // collect ended (channel dropped) — loop re-subscribes
             }
@@ -538,7 +581,6 @@ class CallRepository {
                     return@forEach
                 }
                 val offer = row.offerSdp ?: return@forEach
-                callPeers[row.id] = row.callerId
                 offers += CallOfferPayload(
                     callId = row.id,
                     conversationId = row.conversationId,
@@ -593,33 +635,69 @@ class CallRepository {
     /**
      * A ringing call that went away (caller hung up / call ended while we
      * were still ringing). Emits the call id to dismiss the dialog.
+     *
+     * R1: the signal is the calls row itself — postgres_changes UPDATE
+     * on pingchat_calls (filter callee_id = me) on the `calls-status`
+     * channel. The new row is decoded; only rows that moved to
+     * "declined" or "ended" are emitted, with `from` taken from the ROW
+     * (trusted — the caller_id on the row, not a broadcast claim).
      * Retries the subscribe like [incomingOfferFlow] instead of ending
      * silently when the channel cannot be joined yet.
      */
     @OptIn(SupabaseInternal::class)
     fun incomingCancelFlow(): Flow<CallSignalPayload> = flow {
+        val me = myId() ?: return@flow
         while (true) {
-            val channel = myChannel()
+            val channel = try {
+                RealtimeChannels.get("calls-status") {
+                    client.realtime.channel("calls-status") { isPrivate = true }
+                }
+            } catch (e: Exception) {
+                null
+            }
             if (channel == null) {
                 delay(5_000)
                 continue
             }
+            // Create the change flow BEFORE subscribing (see
+            // incomingOfferFlow's KDoc — same ordering rule).
+            val updates = channel.postgresChangeFlow<PostgresAction.Update>("public") {
+                table = "pingchat_calls"
+                filter = "callee_id=eq.$me"
+            }
             try {
-                merge(
-                    channel.broadcastFlow<CallSignalPayload>("call-cancel"),
-                    channel.broadcastFlow<CallSignalPayload>("call-end")
-                ).collect { emit(it) }
+                RealtimeChannels.ensureSubscribed("calls-status")
+            } catch (e: Exception) {
+            }
+            if (channel.status.value != RealtimeChannel.Status.SUBSCRIBED) {
+                RealtimeChannels.drop("calls-status")
+                delay(5_000)
+                continue
+            }
+            try {
+                updates.collect { action ->
+                    val row = action.decodeRecordOrNull<CallRow>() ?: return@collect
+                    if (row.calleeId != me) return@collect
+                    if (row.status != "declined" && row.status != "ended") return@collect
+                    emit(
+                        CallSignalPayload(
+                            callId = row.id,
+                            from = CallPeerInfo(row.callerId, row.callerName ?: "")
+                        )
+                    )
+                }
             } catch (e: Exception) {
             }
             delay(5_000)
         }
     }
 
-    /** The callee's SDP answer for one call (caller side). */
+    /** The callee's SDP answer for one call (caller side).
+     *  R1: collected on the call's own channel; callId-only filter. */
     @OptIn(SupabaseInternal::class)
     fun answerFlow(callId: String): Flow<CallAnswerPayload> = flow {
         while (true) {
-            val channel = myChannel()
+            val channel = callChannel(callId)
             if (channel == null) {
                 delay(3_000)
                 continue
@@ -636,12 +714,12 @@ class CallRepository {
 
     /**
      * Terminal status of one call (caller side): emits "declined" or
-     * "ended" once the peer sends it.
+     * "ended" once the peer sends it (broadcast on the call's channel).
      */
     @OptIn(SupabaseInternal::class)
     fun callStatusFlow(callId: String): Flow<String> = flow {
         while (true) {
-            val channel = myChannel()
+            val channel = callChannel(callId)
             if (channel == null) {
                 delay(3_000)
                 continue
@@ -661,11 +739,14 @@ class CallRepository {
         }
     }
 
-    /** The peer's ICE candidates for one call, in arrival order. */
+    /** The peer's ICE candidates for one call, in arrival order.
+     *  R1: collected on the call's own channel; callId-only filter.
+     *  The unused peerId parameter is gone — routing needs only the
+     *  callId now. */
     @OptIn(SupabaseInternal::class)
-    fun candidatesFlow(callId: String, peerId: String): Flow<IceCandidatePayload> = flow {
+    fun candidatesFlow(callId: String): Flow<IceCandidatePayload> = flow {
         while (true) {
-            val channel = myChannel()
+            val channel = callChannel(callId)
             if (channel == null) {
                 delay(3_000)
                 continue
