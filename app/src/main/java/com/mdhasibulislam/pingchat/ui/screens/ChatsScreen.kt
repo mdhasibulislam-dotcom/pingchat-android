@@ -349,7 +349,7 @@ fun ChatsScreen(
                                 // exactly like any other offline peer.
                                 online = !item.isGroup && item.peer != null &&
                                     onlineIds.contains(item.peer.id) &&
-                                    (presenceVisibility[it.peer.id] ?: true),
+                                    (presenceVisibility[item.peer.id] ?: true),
                                 myId = myId,
                                 onClick = { onOpenChat(item.conversation.id) },
                                 onLongPress = { menuItem = item }
