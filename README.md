@@ -1,4 +1,4 @@
-# PingChat — native Android app (v3.2.7, Supabase)
+# PingChat — native Android app (v3.2.8, Supabase)
 
 A real native Android app for PingChat, written in **Kotlin + Jetpack Compose
 (Material 3)**. Since v3.0.0 the Android app runs on **Supabase** (Auth +
