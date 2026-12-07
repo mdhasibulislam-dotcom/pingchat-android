@@ -21,8 +21,8 @@ android {
         // project (tjsalnhtuqqigyhvgpnb). Same package name, so this
         // installs over v2.0.9 — but Supabase Auth is a separate system,
         // so users must register fresh accounts.
-        versionCode = 29
-        versionName = "3.2.7"
+        versionCode = 30
+        versionName = "3.2.8"
 
         // WebRTC native libs only ship arm64-v8a + armeabi-v7a — the x86
         // ABIs bloat the APK with libs no phone uses (2026-12-05: this
@@ -45,11 +45,33 @@ android {
             keyAlias = "androiddebugkey"
             keyPassword = "android"
         }
+        // M11 (v3.2.8): release signing exists now — but STOPGAP: it points
+        // at the SAME public debug keystore (the only key in this repo;
+        // its passwords are the well-known "android"). A release APK
+        // signed with it installs fine over the debug builds (same key),
+        // which is what APKPure distribution needs today — but it is NOT
+        // a production signing identity: anyone with the repo can sign an
+        // "update". BEFORE any Play Store submission, generate a real
+        // release keystore, store it as a CI secret, and point this
+        // config at it. Until then, never present this APK as a store
+        // release.
+        create("release") {
+            storeFile = file("debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
     }
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("release")
+            // M11 (v3.2.8): R8 minification ON for release builds (was off —
+            // the audit's M11). Keep rules live in proguard-rules.pro.
+            // shrinkResources stays OFF: Coil + WebRTC load resources in
+            // ways the shrinker cannot always see, and a missing drawable
+            // at runtime is worse than a bigger APK.
+            isMinifyEnabled = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
