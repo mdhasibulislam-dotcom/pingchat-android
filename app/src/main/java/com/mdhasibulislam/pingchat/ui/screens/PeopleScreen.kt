@@ -63,6 +63,7 @@ import com.mdhasibulislam.pingchat.data.SessionManager
 import com.mdhasibulislam.pingchat.data.TimeFormat
 import com.mdhasibulislam.pingchat.ui.components.Avatar
 import com.mdhasibulislam.pingchat.ui.components.AvatarSize
+import com.mdhasibulislam.pingchat.ui.components.VerifiedBadge
 import com.mdhasibulislam.pingchat.ui.theme.AccentBlue
 import com.mdhasibulislam.pingchat.ui.theme.Emerald
 import com.mdhasibulislam.pingchat.ui.theme.pingChatColors
@@ -368,13 +369,21 @@ private fun IncomingRequestRow(
         Avatar(profile = profile, size = AvatarSize.MD, online = online)
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(
-                profile.fullName.ifBlank { profile.username },
-                style = MaterialTheme.typography.titleMedium,
-                color = colors.text,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            // Name + verified badge.
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    profile.fullName.ifBlank { profile.username },
+                    style = MaterialTheme.typography.titleMedium,
+                    color = colors.text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                if (profile.isVerified) {
+                    Spacer(Modifier.width(6.dp))
+                    VerifiedBadge(size = 16.dp)
+                }
+            }
             Text("@${profile.username}", style = MaterialTheme.typography.bodySmall, color = colors.muted)
             // Real mutual-friend count only; hidden when zero or unknown
             // (a failed lookup must never show a made-up number).
@@ -421,13 +430,21 @@ private fun SentRequestRow(
         Avatar(profile = profile, size = AvatarSize.MD, online = online)
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(
-                profile.fullName.ifBlank { profile.username },
-                style = MaterialTheme.typography.titleMedium,
-                color = colors.text,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            // Name + verified badge.
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    profile.fullName.ifBlank { profile.username },
+                    style = MaterialTheme.typography.titleMedium,
+                    color = colors.text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                if (profile.isVerified) {
+                    Spacer(Modifier.width(6.dp))
+                    VerifiedBadge(size = 16.dp)
+                }
+            }
             Text("@${profile.username}", style = MaterialTheme.typography.bodySmall, color = colors.muted)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
@@ -598,6 +615,11 @@ private fun PersonRow(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false)
                 )
+                // Verified badge next to the name.
+                if (person.isVerified) {
+                    Spacer(Modifier.width(6.dp))
+                    VerifiedBadge(size = 16.dp)
+                }
                 if (online) {
                     Text(" · Online", style = MaterialTheme.typography.bodySmall, color = colors.text)
                 }
@@ -662,11 +684,21 @@ fun ProfilePreviewDialog(
             ) {
                 Avatar(profile = profile, size = AvatarSize.LG, online = online)
                 Spacer(Modifier.height(12.dp))
-                Text(
-                    profile.fullName.ifBlank { profile.username },
-                    style = MaterialTheme.typography.titleLarge,
-                    color = colors.text
-                )
+                // Name + verified badge (no weight: the Row wraps its
+                // content so the name stays centred in the dialog).
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        profile.fullName.ifBlank { profile.username },
+                        style = MaterialTheme.typography.titleLarge,
+                        color = colors.text,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (profile.isVerified) {
+                        Spacer(Modifier.width(6.dp))
+                        VerifiedBadge(size = 18.dp)
+                    }
+                }
                 Text("@${profile.username}", style = MaterialTheme.typography.bodyMedium, color = colors.muted)
                 Text(
                     if (online) "Online" else "Offline",
