@@ -75,6 +75,18 @@
             </intent-filter>
         </service>
 
+        <!-- M9 (v3.2.8): foreground service so a call survives when the
+             app is backgrounded. Started by CallManager when a call
+             starts / is accepted, stopped when it ends. The
+             microphone|camera type matches the permissions above; the
+             USE_FULL_SCREEN_INTENT Play Console declaration (ringing
+             over the lock screen) is a separate owner step in Play
+             Console, not code. -->
+        <service
+            android:name=".data.CallForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="microphone|camera" />
+
         <!-- v2.0.8: inline reply from the notification shade. -->
         <receiver
             android:name=".data.NotificationReplyReceiver"
