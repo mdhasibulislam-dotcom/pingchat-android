@@ -2,12 +2,14 @@ package com.mdhasibulislam.pingchat.data
 
 import com.google.firebase.messaging.FirebaseMessaging
 import io.github.jan.supabase.auth.Auth
+import io.github.jan.supabase.auth.FlowType
 import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.auth.status.SessionStatus
 import io.github.jan.supabase.createSupabaseClient
 import io.github.jan.supabase.postgrest.Postgrest
 import io.github.jan.supabase.realtime.Realtime
 import io.github.jan.supabase.realtime.RealtimeChannel
+import io.github.jan.supabase.serializer.KotlinXSerializer
 import io.github.jan.supabase.storage.Storage
 import java.time.Instant
 import kotlinx.coroutines.flow.first
@@ -15,6 +17,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.Json
 
 /**
  * The Supabase backend for v3.0.0 — the NEW project "hasibulialam's Project"
@@ -52,7 +55,30 @@ object Supabase {
 
     val client by lazy {
         createSupabaseClient(URL, ANON_KEY) {
-            install(Auth)
+            // R9 (v3.2.8): tolerate unknown / null fields instead of
+            // failing a WHOLE list decode because one row grew a column
+            // (the 3.2.7 People-tab outage: one private profile returned
+            // online = null and the entire friends list decoded to
+            // nothing). ignoreUnknownKeys drops columns the models do
+            // not know; coerceInputValues substitutes a field's default
+            // when the server sends null for a non-nullable type.
+            defaultSerializer = KotlinXSerializer(Json {
+                ignoreUnknownKeys = true
+                coerceInputValues = true
+            })
+            // R8 (v3.2.8): PKCE login flow. Auth email links now carry
+            // a `?code=` instead of tokens in the URL fragment, so a
+            // leaked link cannot be replayed as a session (the old
+            // session-fixation hole — any app could claim the custom
+            // scheme and read the fragment). The code verifier is kept
+            // in persistent Settings by supabase-kt, so the exchange
+            // still works when the app was killed before the link is
+            // tapped. Old implicit links already in flight still work:
+            // MainActivity falls back to importAuthToken when there is
+            // no `code` parameter.
+            install(Auth) {
+                flowType = FlowType.PKCE
+            }
             install(Postgrest)
             install(Realtime)
             install(Storage)
