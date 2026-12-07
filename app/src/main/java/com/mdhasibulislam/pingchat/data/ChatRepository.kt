@@ -103,8 +103,20 @@ class ChatRepository {
         }
         val peerRead = others.associate { it.conversationId to it.lastReadAt }
 
+        // v3.2.8: old group photos point at the now-private 'chat-photos'
+        // bucket — resolve those URLs to signed URLs once per load, so the
+        // chat list never shows a dead avatar. New 'avatars'-bucket URLs
+        // pass through untouched (see MediaUrls.resolveGroupAvatarUrl);
+        // a signing failure yields null, so the row falls back to group
+        // initials instead of a broken image.
+        val groupAvatars = convs.filter { it.isGroup && !it.groupAvatarUrl.isNullOrBlank() }
+            .associate { it.id to MediaUrls.resolveGroupAvatarUrl(it.groupAvatarUrl) }
+
         return convs.mapNotNull { conv ->
             val myPart = myFlags[conv.id] ?: return@mapNotNull null
+            val convForItem =
+                if (groupAvatars.containsKey(conv.id)) conv.copy(groupAvatarUrl = groupAvatars[conv.id])
+                else conv
             val last = if (conv.lastMessageId.isNullOrBlank()) {
                 null
             } else {
@@ -124,7 +136,7 @@ class ChatRepository {
                 val members = others.filter { it.conversationId == conv.id }
                     .mapNotNull { peerProfiles[it.userId] }
                 ConversationItem(
-                    conversation = conv,
+                    conversation = convForItem,
                     peer = null,
                     lastMessage = last,
                     myLastReadAt = myRead[conv.id],
@@ -162,9 +174,13 @@ class ChatRepository {
     /** Load one conversation row (group info for the chat header). */
     suspend fun loadConversation(conversationId: String): Conversation? {
         return try {
-            client.from("pingchat_conversations").select {
+            val conv = client.from("pingchat_conversations").select {
                 filter { eq("id", conversationId) }
-            }.decodeSingleOrNull<Conversation>()
+            }.decodeSingleOrNull<Conversation>() ?: return null
+            // v3.2.8: resolve an old chat-photos group avatar to a signed
+            // URL (see loadConversations); 1-to-1 rows pass through.
+            if (conv.isGroup) conv.copy(groupAvatarUrl = MediaUrls.resolveGroupAvatarUrl(conv.groupAvatarUrl))
+            else conv
         } catch (e: Exception) {
             null
         }
