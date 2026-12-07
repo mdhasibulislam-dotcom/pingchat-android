@@ -138,6 +138,17 @@ class AuthRepository {
         auth.importAuthToken(accessToken, refreshToken, retrieveUser = true)
     }
 
+    /**
+     * R8 (v3.2.8): PKCE code exchange — the auth email link carried a
+     * `?code=` instead of tokens. Exchanges it for a session using the
+     * code verifier supabase-kt stored (in persistent Settings) when
+     * the sign-up / password-reset was requested. Called from
+     * MainActivity.handleAuthDeepLink when the link has a `code`.
+     */
+    suspend fun exchangeCodeForSession(code: String) {
+        auth.exchangeCodeForSession(code)
+    }
+
     /** Google sign-in via ID token (native). Needs the Google provider enabled in Supabase. */
     suspend fun signInWithGoogle(idToken: String) {
         auth.signInWith(IDToken) {
