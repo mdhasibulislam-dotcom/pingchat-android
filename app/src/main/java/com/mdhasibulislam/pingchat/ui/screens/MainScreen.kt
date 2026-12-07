@@ -1,6 +1,5 @@
 package com.mdhasibulislam.pingchat.ui.screens
 
-import android.Manifest
 import android.content.pm.PackageManager
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -56,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.mdhasibulislam.pingchat.data.CallManager
 import com.mdhasibulislam.pingchat.data.FriendState
 import com.mdhasibulislam.pingchat.data.Prefs
 import com.mdhasibulislam.pingchat.data.Profile
@@ -152,7 +152,11 @@ fun MainScreen(
     ) { result ->
         val (userId, kind) = pendingCall ?: return@rememberLauncherForActivityResult
         pendingCall = null
-        if (result.values.all { it }) {
+        // M9 (v3.2.8): only the mic/camera gate the call — BLUETOOTH_CONNECT
+        // rides along in the request but a denial must not block the call
+        // (the old `result.values.all` check would have blocked it).
+        val needed = CallManager.requiredCallPermissions(kind)
+        if (needed.all { result[it] == true }) {
             peopleViewModel.startCall(userId, kind)
         } else {
             Toast.makeText(
@@ -164,11 +168,9 @@ fun MainScreen(
         }
     }
     fun requestCall(userId: String, kind: String) {
-        val needed = if (kind == "video") {
-            arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)
-        } else {
-            arrayOf(Manifest.permission.RECORD_AUDIO)
-        }
+        // M9 (v3.2.8): BLUETOOTH_CONNECT rides along so a headset works,
+        // but it NEVER gates the call — only the mic/camera do.
+        val needed = CallManager.requiredCallPermissions(kind)
         if (needed.all {
                 ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
             }
@@ -176,7 +178,7 @@ fun MainScreen(
             peopleViewModel.startCall(userId, kind)
         } else {
             pendingCall = userId to kind
-            callPermission.launch(needed)
+            callPermission.launch(needed + CallManager.missingOptionalCallPermissions(context))
         }
     }
     // Show a call error from the public profile as a toast — only while
