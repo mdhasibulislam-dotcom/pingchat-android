@@ -74,6 +74,7 @@ import com.mdhasibulislam.pingchat.data.TimeFormat
 import com.mdhasibulislam.pingchat.data.messageDisplayText
 import com.mdhasibulislam.pingchat.ui.components.Avatar
 import com.mdhasibulislam.pingchat.ui.components.AvatarSize
+import com.mdhasibulislam.pingchat.ui.components.VerifiedBadge
 import com.mdhasibulislam.pingchat.ui.theme.Emerald
 import com.mdhasibulislam.pingchat.ui.theme.colorFor
 import com.mdhasibulislam.pingchat.ui.theme.initials
@@ -348,7 +349,7 @@ fun ChatsScreen(
                                 // exactly like any other offline peer.
                                 online = !item.isGroup && item.peer != null &&
                                     onlineIds.contains(item.peer.id) &&
-                                    (presenceVisibility[item.peer.id] ?: true),
+                                    (presenceVisibility[it.peer.id] ?: true),
                                 myId = myId,
                                 onClick = { onOpenChat(item.conversation.id) },
                                 onLongPress = { menuItem = item }
@@ -608,14 +609,23 @@ private fun ActiveRow(item: ConversationItem, onClick: () -> Unit) {
         ChatAvatar(profile = item.peer, online = true)
         Spacer(Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = item.displayName,
-                fontSize = 17.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = colors.text,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            // Name + verified badge (Active tab is 1-to-1 only, so
+            // item.peer is always the person shown).
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = item.displayName,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                if (item.peer?.isVerified == true) {
+                    Spacer(Modifier.width(6.dp))
+                    VerifiedBadge(size = 16.dp)
+                }
+            }
             Text(
                 text = "Active now",
                 style = MaterialTheme.typography.bodyMedium,
@@ -688,6 +698,12 @@ private fun ConversationRow(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false)
                 )
+                // Verified badge: 1-to-1 rows only — groups have no
+                // single peer, so a group name never gets a tick.
+                if (!item.isGroup && item.peer?.isVerified == true) {
+                    Spacer(Modifier.width(6.dp))
+                    VerifiedBadge(size = 16.dp)
+                }
                 // v3.1.0: pinned (top of list) and muted (no notifications).
                 if (item.isPinned) {
                     Spacer(Modifier.width(4.dp))
