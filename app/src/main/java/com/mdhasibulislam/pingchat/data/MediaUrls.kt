@@ -80,6 +80,30 @@ object MediaUrls {
         }
     }
 
+    /**
+     * Resolve a stored group-avatar URL for display (v3.2.8).
+     *
+     * TEST result (code reading): group photos uploaded since 5 Dec 2026
+     * live in the PUBLIC 'avatars' bucket and their URL works as-is —
+     * no signed URL needed, and this function returns such URLs
+     * untouched. Older groups point at the 'chat-photos' bucket, which
+     * went PRIVATE in the C1 security fix — those public URLs are dead,
+     * so mint a 1h signed URL from the stored path instead. Returns null
+     * when the stored URL is blank or signing fails (the UI then falls
+     * back to group initials, never a broken image).
+     */
+    suspend fun resolveGroupAvatarUrl(url: String?): String? {
+        if (url.isNullOrBlank()) return null
+        val marker = "/chat-photos/"
+        val idx = url.indexOf(marker)
+        if (idx < 0) return url
+        val path = url.substring(idx + marker.length)
+            .substringBefore("?")
+            .substringBefore("#")
+        if (path.isBlank()) return null
+        return signedUrl("chat-photos", path)
+    }
+
     /** Bucket for a chat message's media (kind decides — paths carry no bucket). */
     fun bucketForMessage(message: ChatMessage): String? = when (message.kind) {
         "photo" -> "chat-photos"
