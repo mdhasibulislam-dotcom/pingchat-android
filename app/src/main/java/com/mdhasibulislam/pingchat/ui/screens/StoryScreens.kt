@@ -32,6 +32,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.BrokenImage
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ChevronRight
@@ -91,6 +92,7 @@ import com.mdhasibulislam.pingchat.data.TimeFormat
 import com.mdhasibulislam.pingchat.data.formatCompactCount
 import com.mdhasibulislam.pingchat.ui.components.Avatar
 import com.mdhasibulislam.pingchat.ui.components.AvatarSize
+import com.mdhasibulislam.pingchat.ui.components.VerifiedBadge
 import com.mdhasibulislam.pingchat.ui.theme.Emerald
 import com.mdhasibulislam.pingchat.ui.theme.pingChatColors
 import java.time.Duration
@@ -214,7 +216,9 @@ class StoryViewModel(application: Application) : AndroidViewModel(application) {
         markSeen(story)
         viewModelScope.launch {
             if (!isMine) repo.recordView(story.id)
-            _viewCount.value = repo.loadViewCount(story.id)
+            // View count is owner-only: only the story owner sees how
+            // many viewed (and who). Viewers see no count at all.
+            _viewCount.value = if (isMine) repo.loadViewCount(story.id) else 0
             _myReaction.value = repo.myReaction(story.id)
         }
     }
@@ -907,14 +911,22 @@ private fun StoryViewer(
                         }
                     } else {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = group.user.fullName.ifBlank { group.user.username },
-                                color = Color.White,
-                                fontWeight = FontWeight.Bold,
-                                style = MaterialTheme.typography.bodyMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            // Story owner's name + verified badge.
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = group.user.fullName.ifBlank { group.user.username },
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                if (group.user.isVerified) {
+                                    Spacer(Modifier.width(6.dp))
+                                    VerifiedBadge(size = 16.dp)
+                                }
+                            }
                             Text(
                                 text = storyAge(story.createdAt),
                                 color = Color.White.copy(alpha = 0.8f),
@@ -1038,29 +1050,9 @@ private fun StoryViewer(
                         }
                     }
                 } else {
-                    // Views count (mockup: "👁 128 views", bottom-right
-                    // above the reaction row — eye is a real vector
-                    // icon). Hidden until the server count loads.
-                    if (viewCount > 0) {
-                        Row(
-                            modifier = Modifier.align(Alignment.End),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                Icons.Default.Visibility,
-                                contentDescription = null,
-                                tint = Color.White.copy(alpha = 0.85f),
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                text = "$viewCount views",
-                                color = Color.White.copy(alpha = 0.85f),
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                        }
-                        Spacer(Modifier.height(8.dp))
-                    }
+                    // No view count here: only the story owner sees how
+                    // many viewed (owner-only bottom bar above). Viewers
+                    // see the reaction row + reply field below.
                     // Emoji reaction row (mockup story-react-reply):
                     // the tapped emoji shows a selected state (red
                     // tint + stronger border + slightly larger).
@@ -1381,28 +1373,67 @@ fun StoryReplyQuote(
     modifier: Modifier = Modifier
 ) {
     val colors = pingChatColors
+    // v3.2.8: a story lives 12h, and the reply is created while it is
+    // alive — so the snapshot URL is dead at the latest 12h after the
+    // REPLY was sent (sooner when the story itself was already old).
+    // After that the thumbnail would be a broken image: show a grey
+    // "Story expired" placeholder instead. The Coil onError fallback
+    // covers the other direction (the file was already deleted by the
+    // server cleanup even though the 12h window has not passed yet).
+    val expired = remember(message.id, message.createdAt) {
+        val created = TimeFormat.parse(message.createdAt)
+        created == null ||
+            Duration.between(created, java.time.Instant.now()).toHours() >= 12
+    }
+    var imageFailed by remember(message.id) { mutableStateOf(false) }
+    val showPlaceholder = expired || imageFailed || message.storyMediaUrl.isNullOrBlank()
     Row(
         modifier = modifier,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        if (!message.storyMediaUrl.isNullOrBlank()) {
+        if (showPlaceholder) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(colors.border),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    Icons.Default.BrokenImage,
+                    contentDescription = null,
+                    tint = colors.muted,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = "Story expired",
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.muted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        } else {
             AsyncImage(
                 model = message.storyMediaUrl,
                 contentDescription = "Story",
                 modifier = Modifier
                     .size(40.dp)
                     .clip(RoundedCornerShape(8.dp)),
-                contentScale = ContentScale.Crop
+                contentScale = ContentScale.Crop,
+                onError = { imageFailed = true }
             )
             Spacer(Modifier.width(8.dp))
+            Text(
+                text = "Replied to your story",
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.SemiBold,
+                color = if (mine) colors.bubbleMeText.copy(alpha = 0.9f) else colors.muted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
-        Text(
-            text = "Replied to your story",
-            style = MaterialTheme.typography.bodySmall,
-            fontWeight = FontWeight.SemiBold,
-            color = if (mine) colors.bubbleMeText.copy(alpha = 0.9f) else colors.muted,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
     }
 }
