@@ -96,6 +96,7 @@ import coil.compose.AsyncImage
 import java.io.File
 import java.time.Instant
 import java.time.temporal.ChronoUnit
+import com.mdhasibulislam.pingchat.data.CallManager
 import com.mdhasibulislam.pingchat.data.ChatMessage
 import com.mdhasibulislam.pingchat.data.ChatRepository
 import com.mdhasibulislam.pingchat.data.ConversationItem
@@ -117,6 +118,7 @@ import com.mdhasibulislam.pingchat.ui.components.Avatar
 import com.mdhasibulislam.pingchat.ui.components.AvatarSize
 import com.mdhasibulislam.pingchat.ui.components.TickIcon
 import com.mdhasibulislam.pingchat.ui.components.TypingIndicator
+import com.mdhasibulislam.pingchat.ui.components.VerifiedBadge
 import com.mdhasibulislam.pingchat.ui.components.VoiceMessageBubble
 import com.mdhasibulislam.pingchat.ui.components.VoiceMicButton
 import com.mdhasibulislam.pingchat.ui.components.VoiceMiniPlayer
@@ -469,7 +471,12 @@ fun ChatScreen(
         pendingCallProfile = null
         val p = nested ?: viewModel.peer.value
         if (kind == null || p == null) return@rememberLauncherForActivityResult
-        if (result.values.all { it }) {
+        // M9 (v3.2.8): only the mic/camera gate the call — BLUETOOTH_CONNECT
+        // rides along in the request so a headset works, but a denial
+        // must not block the call (the old `result.values.all` check
+        // would have blocked it).
+        val needed = CallManager.requiredCallPermissions(kind)
+        if (needed.all { result[it] == true }) {
             scope.launch {
                 val cid = if (nested != null) {
                     try {
@@ -502,13 +509,9 @@ fun ChatScreen(
         // online dot: presence can lag a moment, and the peer may be right
         // there with the app open.
         val p = viewModel.peer.value ?: return
-        // Audio calls need the microphone only; video calls need the
-        // camera too (v2.0.9: audio no longer demands CAMERA).
-        val needed = if (kind == "video") {
-            arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)
-        } else {
-            arrayOf(Manifest.permission.RECORD_AUDIO)
-        }
+        // M9 (v3.2.8): BLUETOOTH_CONNECT rides along so a headset works,
+        // but it NEVER gates the call — only the mic/camera do.
+        val needed = CallManager.requiredCallPermissions(kind)
         if (needed.all {
                 ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
             }
@@ -519,7 +522,7 @@ fun ChatScreen(
             }
         } else {
             pendingCallKind = kind
-            callPermission.launch(needed)
+            callPermission.launch(needed + CallManager.missingOptionalCallPermissions(context))
         }
     }
 
@@ -535,11 +538,9 @@ fun ChatScreen(
             requestCall(kind)
             return
         }
-        val needed = if (kind == "video") {
-            arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)
-        } else {
-            arrayOf(Manifest.permission.RECORD_AUDIO)
-        }
+        // M9 (v3.2.8): BLUETOOTH_CONNECT rides along so a headset works,
+        // but it NEVER gates the call — only the mic/camera do.
+        val needed = CallManager.requiredCallPermissions(kind)
         if (needed.all {
                 ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
             }
@@ -560,7 +561,7 @@ fun ChatScreen(
         } else {
             pendingCallKind = kind
             pendingCallProfile = profile
-            callPermission.launch(needed)
+            callPermission.launch(needed + CallManager.missingOptionalCallPermissions(context))
         }
     }
 
@@ -749,14 +750,23 @@ fun ChatScreen(
                         else Modifier.clickable { openPeerProfile() }
                     )
             ) {
-                Text(
-                    text = if (isGroup) groupName?.takeIf { it.isNotBlank() } ?: "Group"
-                    else peer?.fullName?.ifBlank { peer?.username } ?: "…",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = colors.text,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                // Name + verified badge (1-to-1 peer only — a group
+                // name never gets a tick).
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = if (isGroup) groupName?.takeIf { it.isNotBlank() } ?: "Group"
+                        else peer?.fullName?.ifBlank { peer?.username } ?: "…",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = colors.text,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (!isGroup && peer?.isVerified == true) {
+                        Spacer(Modifier.width(6.dp))
+                        VerifiedBadge(size = 18.dp)
+                    }
+                }
                 Text(
                     text = if (isGroup) {
                         if (typingPeer) "typing…" else "${groupInfo?.memberCount ?: 0} members"
