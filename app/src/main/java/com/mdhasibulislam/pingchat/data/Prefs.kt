@@ -101,6 +101,19 @@ class Prefs(context: Context) {
         set(value) { sp.edit().putBoolean("notification_preview", value).apply() }
 
     /**
+     * Hide content in the app switcher (Privacy, v3.2.8) — the OPT-IN
+     * replacement for the FLAG_SECURE block that was removed on 5 Dec
+     * 2026 at Hasibul's decision. Default OFF: screenshots and screen
+     * recordings work normally. ON sets FLAG_SECURE on MainActivity's
+     * window (applied in onCreate + onResume), so the app shows a blank
+     * card in the recent-apps switcher and screenshots/recordings are
+     * blocked while it is on. Per-device, local only — never synced.
+     */
+    var hideInAppSwitcher: Boolean
+        get() = sp.getBoolean("hide_in_app_switcher", false)
+        set(value) { sp.edit().putBoolean("hide_in_app_switcher", value).apply() }
+
+    /**
      * Private-profile explainer (Edit Profile, v3.2.4). Set once the
      * "Private Profile — What happens when it's turned on?" bottom
      * sheet has been shown, so turning Private Profile on does not nag
