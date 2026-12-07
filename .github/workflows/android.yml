@@ -68,3 +68,15 @@ jobs:
         with:
           name: pingchat-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Build release APK
+        # M11 (v3.2.8): release signing + R8 minification. Signed with the
+        # same restored debug keystore (stopgap — see app/build.gradle.kts);
+        # do NOT present this APK as a Play Store release.
+        run: ./gradlew assembleRelease --stacktrace
+
+      - name: Upload release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: pingchat-release-apk
+          path: app/build/outputs/apk/release/app-release.apk
