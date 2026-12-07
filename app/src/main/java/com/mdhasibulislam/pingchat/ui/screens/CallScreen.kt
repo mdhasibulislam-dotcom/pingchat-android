@@ -1,6 +1,5 @@
 package com.mdhasibulislam.pingchat.ui.screens
 
-import android.Manifest
 import android.content.pm.PackageManager
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -93,11 +92,9 @@ fun IncomingCallDialog(incoming: IncomingCall, viewModel: CallViewModel) {
         val kind = pendingAcceptKind
         pendingAcceptKind = null
         if (kind == null) return@rememberLauncherForActivityResult
-        val needed = if (kind == "video") {
-            arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)
-        } else {
-            arrayOf(Manifest.permission.RECORD_AUDIO)
-        }
+        // M9 (v3.2.8): only the mic/camera gate the call — BLUETOOTH_CONNECT
+        // rides along in the request but a denial must not block it.
+        val needed = CallManager.requiredCallPermissions(kind)
         if (needed.all { result[it] == true }) {
             viewModel.acceptCall(kind)
         } else {
@@ -110,11 +107,9 @@ fun IncomingCallDialog(incoming: IncomingCall, viewModel: CallViewModel) {
         }
     }
     fun requestAccept(kind: String) {
-        val needed = if (kind == "video") {
-            arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)
-        } else {
-            arrayOf(Manifest.permission.RECORD_AUDIO)
-        }
+        // M9 (v3.2.8): BLUETOOTH_CONNECT rides along so a headset works,
+        // but it NEVER gates the call — only the mic/camera do.
+        val needed = CallManager.requiredCallPermissions(kind)
         if (needed.all {
                 ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
             }
@@ -122,7 +117,7 @@ fun IncomingCallDialog(incoming: IncomingCall, viewModel: CallViewModel) {
             viewModel.acceptCall(kind)
         } else {
             pendingAcceptKind = kind
-            acceptPermission.launch(needed)
+            acceptPermission.launch(needed + CallManager.missingOptionalCallPermissions(context))
         }
     }
     Dialog(onDismissRequest = {}) {
