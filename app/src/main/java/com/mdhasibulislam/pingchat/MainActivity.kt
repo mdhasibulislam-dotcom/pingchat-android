@@ -38,6 +38,7 @@ import com.google.android.gms.auth.api.signin.GoogleSignIn
 import com.google.android.gms.auth.api.signin.GoogleSignInClient
 import com.google.android.gms.auth.api.signin.GoogleSignInOptions
 import com.google.android.gms.common.api.ApiException
+import com.mdhasibulislam.pingchat.data.AppVersionGate
 import com.mdhasibulislam.pingchat.data.AuthRepository
 import com.mdhasibulislam.pingchat.data.CallManager
 import com.mdhasibulislam.pingchat.data.PingChatMessagingService
@@ -59,6 +60,7 @@ import com.mdhasibulislam.pingchat.ui.screens.PingChatWordmark
 import com.mdhasibulislam.pingchat.ui.screens.PrivacyPolicyScreen
 import com.mdhasibulislam.pingchat.ui.screens.PrivacySecurityScreen
 import com.mdhasibulislam.pingchat.ui.screens.TermsConditionsScreen
+import com.mdhasibulislam.pingchat.ui.screens.UpdateRequiredScreen
 import com.mdhasibulislam.pingchat.ui.screens.RegisterScreen
 import com.mdhasibulislam.pingchat.ui.screens.SetNewPasswordScreen
 import com.mdhasibulislam.pingchat.ui.screens.SettingsScreen
@@ -115,16 +117,25 @@ class MainActivity : ComponentActivity() {
             val i = part.indexOf('=')
             if (i > 0) part.substring(0, i) to part.substring(i + 1) else null
         }.toMap()
-        val accessToken = params["access_token"]?.let {
-            URLDecoder.decode(it, "UTF-8")
-        } ?: return
-        val refreshToken = params["refresh_token"]?.let {
-            URLDecoder.decode(it, "UTF-8")
-        } ?: ""
         val type = params["type"]
         lifecycleScope.launch {
             try {
-                AuthRepository().importSessionFromDeepLink(accessToken, refreshToken)
+                // R8 (v3.2.8): PKCE links carry `?code=` (query, not
+                // fragment) — exchange the code for a session. Implicit
+                // links already in flight (access_token in the fragment)
+                // fall through to the old import below.
+                val code = params["code"]?.let { URLDecoder.decode(it, "UTF-8") }
+                if (code != null) {
+                    AuthRepository().exchangeCodeForSession(code)
+                } else {
+                    val accessToken = params["access_token"]?.let {
+                        URLDecoder.decode(it, "UTF-8")
+                    } ?: return@launch
+                    val refreshToken = params["refresh_token"]?.let {
+                        URLDecoder.decode(it, "UTF-8")
+                    } ?: ""
+                    AuthRepository().importSessionFromDeepLink(accessToken, refreshToken)
+                }
                 if (type == "recovery") {
                     deepLinkTargetState.value = "set_new_password"
                 }
@@ -146,12 +157,43 @@ class MainActivity : ComponentActivity() {
         handleAuthDeepLink(intent)
     }
 
+    override fun onResume() {
+        super.onResume()
+        // Re-apply on every return to the foreground: the user may just
+        // have flipped "Hide in App Switcher" in Privacy settings.
+        applyAppSwitcherPrivacy()
+    }
+
+    /**
+     * FLAG_SECURE alternative (v3.2.8, replaces the removed M5 block):
+     * when the user opts in (Privacy > "Hide in App Switcher", stored
+     * per-device in Prefs), the window is flagged secure so the app's
+     * content is hidden in the recent-apps switcher (and screenshots /
+     * screen recordings are blocked while the flag is on). Default OFF
+     * — screenshots work normally unless the user asks for this.
+     */
+    private fun applyAppSwitcherPrivacy() {
+        val hide = try {
+            Prefs(applicationContext).hideInAppSwitcher
+        } catch (e: Exception) {
+            false
+        }
+        if (hide) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         // স্ক্রিনশট ব্লক তুলে দেওয়া হয়েছে (2026-12-05, Hasibul-এর
         // সিদ্ধান্ত): আগে M5 ফিক্সে FLAG_SECURE দেওয়া ছিল, এখন আর
-        // স্ক্রিনশট/স্ক্রিন রেকর্ডিংয়ে বাধা নেই।
+        // স্ক্রিনশট/স্ক্রিন রেকর্ডিংয়ে বাধা নেই। v3.2.8: the toggle is
+        // back as an OPT-IN per-device setting (Privacy > "Hide in App
+        // Switcher") — applyAppSwitcherPrivacy() below reads Prefs.
+        applyAppSwitcherPrivacy()
 
         // Notification tap / Open chat action carries the chat to open.
         intent.getStringExtra("conversationId")?.let { openChatIdState.value = it }
@@ -200,6 +242,18 @@ class MainActivity : ComponentActivity() {
             // but only AAL1 — the code prompt, not the chats.
             val mfaPending by SessionManager.mfaChallengePending.collectAsState()
             val navController = rememberNavController()
+
+            // R1 version gate (v3.2.8): when the server says this build
+            // is too old, the update screen replaces the whole app —
+            // old clients must stop working before Realtime "Allow
+            // public access" is turned OFF. Re-checked whenever the
+            // session state changes (the config row is readable by
+            // anyone once its SELECT policy exists; while logged out
+            // the check fails open and re-runs after sign-in).
+            var gateResult by remember { mutableStateOf<AppVersionGate.GateResult?>(null) }
+            LaunchedEffect(isLoggedIn) {
+                gateResult = AppVersionGate.check()
+            }
 
             LaunchedEffect(Unit) {
                 SessionManager.start()
@@ -332,7 +386,12 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     Box(modifier = Modifier.fillMaxSize()) {
-                    if (isLoggedIn == null) {
+                    if (gateResult?.blocked == true) {
+                        // R1 version gate: this build is too old — the
+                        // update screen is the whole app until the user
+                        // updates. No back path, no chats underneath.
+                        UpdateRequiredScreen(gateResult = gateResult!!)
+                    } else if (isLoggedIn == null) {
                         // Splash while the saved session loads — the app
                         // never flashes the login screen first.
                         Box(
@@ -426,6 +485,7 @@ class MainActivity : ComponentActivity() {
                                 )
                             }
                         }
+
                         // v3.2.0: Two-factor login challenge — the start
                         // destination (and the route) while the session is
                         // AAL1. Verifying flips mfaChallengePending off
@@ -539,6 +599,7 @@ class MainActivity : ComponentActivity() {
                                 }
                             )
                         }
+
                         // v3.1.0: Privacy Policy (worker G) — opened from
                         // Settings > Privacy & Security > "Privacy Policy".
                         composable("privacy_policy") {
@@ -598,7 +659,7 @@ class MainActivity : ComponentActivity() {
             }
         } catch (e: Exception) {
             AuthViewModel.pendingGoogleError.value =
-                "Google sign-in failed: ${e.localizedMessage ?: "unknown error"}"
+                                "Google sign-in failed: ${e.localizedMessage ?: "unknown error"}
         }
     }
 
