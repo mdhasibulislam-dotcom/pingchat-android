@@ -1,9 +1,14 @@
 package com.mdhasibulislam.pingchat.data
 
+import android.Manifest
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.media.Ringtone
 import android.media.RingtoneManager
+import android.os.Build
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -42,10 +47,10 @@ import java.util.UUID
 
 /**
  * Real audio/video calls: WebRTC peer connection + Realtime Broadcast
- * signaling (v3.0.0 — channels calls:<userId>, replacing the Firestore
- * calls/{callId} doc + candidates subcollection of v2.0.0). One call at a
- * time, app-wide: the incoming-call dialog and the in-call screen are
- * rendered from MainScreen, whatever tab the user is on.
+ * signaling (v3.0.0 — per-call channels call:<callId> since v3.2.8 R1,
+ * replacing the calls:<userId> topic). One call at a time, app-wide:
+ * the incoming-call dialog and the in-call screen are rendered from
+ * MainScreen, whatever tab the user is on.
  *
  * Started once per sign-in from MainActivity (CallManager.start) and
  * stopped on sign-out. All WebRTC work happens on the calling thread
@@ -138,8 +143,8 @@ object CallManager {
      *  call channels are really dropped: stop() used to drop them in a
      *  fire-and-forget launch, so a start() that followed immediately
      *  (sign-out then sign-in in the same process) could subscribe its
-     *  fresh `calls:<myId>` channel and then have the still-pending
-     *  drop unsubscribe it again — the incoming-call watch sat on a
+     *  fresh call channels and then have the still-pending drop
+     *  unsubscribe them again — the incoming-call watch sat on a
      *  dead channel forever, with no error and no retry. Awaiting the
      *  close here removes that race; both call sites (MainActivity's
      *  LaunchedEffect, and start() above) already run in a coroutine. */
@@ -179,14 +184,14 @@ object CallManager {
      *  guard the candidate/status flows would be collected twice. */
     private var listenersCallId: String? = null
 
-    private fun attachCallListeners(callId: String, peerId: String, outgoing: Boolean) {
+    private fun attachCallListeners(callId: String, outgoing: Boolean) {
         if (listenersCallId == callId) return
         detachCallListeners()
         listenersCallId = callId
         if (outgoing) {
             callSignalJobs += scope.launch { repo.answerFlow(callId).collect { onAnswer(it) } }
         }
-        callSignalJobs += scope.launch { repo.candidatesFlow(callId, peerId).collect { onCandidate(it) } }
+        callSignalJobs += scope.launch { repo.candidatesFlow(callId).collect { onCandidate(it) } }
         callSignalJobs += scope.launch { repo.callStatusFlow(callId).collect { onCallStatus(it) } }
     }
 
@@ -235,12 +240,11 @@ object CallManager {
         currentKind = kind
         currentConversationId = conversationId
         currentDirection = "outgoing"
-        // Tell the repo the peer NOW — ICE candidates are generated during
-        // createOffer/setLocalDescription below, before insertCall runs, and
-        // they need a peer channel to go to (M3: with Firestore they were
-        // lost because the call doc did not exist yet).
-        repo.setCallPeer(callId, peer.id)
-        attachCallListeners(callId, peer.id, outgoing = true)
+        // R1 (v3.2.8): ICE candidates are generated during createOffer /
+        // setLocalDescription below, before insertCall runs — the repo
+        // QUEUES them until the row exists (markCallRowReady in
+        // insertCall flushes them), so none are lost.
+        attachCallListeners(callId, outgoing = true)
         setAudioMode(kind)
         _session.value = CallSession(
             callId = callId, peer = peer, kind = kind,
@@ -300,6 +304,10 @@ object CallManager {
             return "Could not reach the other side. Check your connection and try again."
         }
         callRowExists = true
+        // M9 (v3.2.8): keep the call alive if the app is backgrounded —
+        // the foreground service holds a mic/camera service type while
+        // this call runs.
+        startCallService(peer, kind)
         // WhatsApp-style ring: push the callee even if the app is closed.
         // C3: the function looks the callee's token up server-side.
         scope.launch {
@@ -398,17 +406,19 @@ object CallManager {
             currentDirection = "incoming"
             currentOffer = payload.sdp
             callRowExists = true
-            // Listen for this call's ICE candidates + end/decline NOW,
-            // while it is still ringing — not only in acceptCall. The
-            // caller's ICE gathering runs during createOffer /
-            // setLocalDescription, i.e. entirely inside the ringing
-            // window, and broadcast is fire-and-forget: candidates sent
-            // before acceptCall attached the listener were lost, so the
-            // callee's peer connection never learned the caller's
-            // (relay) addresses and media could never connect.
-            // attachCallListeners is idempotent per callId, so the
-            // acceptCall attach below is a harmless no-op.
-            attachCallListeners(payload.callId, payload.from.id, outgoing = false)
+            // R1 (v3.2.8): the row is verified, so this call is ready —
+            // mark it and flush any of MY queued candidates. Then listen
+            // for this call's ICE candidates + end/decline NOW, while it
+            // is still ringing — not only in acceptCall. The caller's ICE
+            // gathering runs during createOffer / setLocalDescription,
+            // i.e. entirely inside the ringing window, and broadcast is
+            // fire-and-forget: candidates sent before acceptCall attached
+            // the listener were lost, so the callee's peer connection
+            // never learned the caller's (relay) addresses and media
+            // could never connect. attachCallListeners is idempotent per
+            // callId, so the acceptCall attach below is a harmless no-op.
+            scope.launch { repo.markCallRowReady(payload.callId) }
+            attachCallListeners(payload.callId, outgoing = false)
             _incoming.value = IncomingCall(
                 callId = payload.callId,
                 conversationId = payload.conversationId,
@@ -478,7 +488,7 @@ object CallManager {
             return "Could not answer call. Try again."
         }
         peerConnection = pc
-        attachCallListeners(inc.callId, inc.peerId, outgoing = false)
+        attachCallListeners(inc.callId, outgoing = false)
         currentKind = kind
         setAudioMode(kind)
         _session.value = CallSession(
@@ -567,6 +577,9 @@ object CallManager {
             return "Could not send the answer. Check your connection and try again."
         }
         repo.markAccepted(inc.callId)
+        // M9 (v3.2.8): the call is live now — keep it alive if the app
+        // is backgrounded.
+        startCallService(peer, kind)
         flushPendingCandidates()
         return null
     }
@@ -592,10 +605,12 @@ object CallManager {
     private fun onAnswer(payload: CallAnswerPayload) {
         val s = _session.value ?: return
         if (s.callId != payload.callId || s.status != CallStatus.CALLING) return
-        // C6 (2026-12-05): the answer must come from the call's peer.
-        // `from` is absent on payloads from older clients — then the
-        // callId + session checks above are the only guard.
-        if (payload.from != null && payload.from.id != s.peer.id) return
+        // R1 (v3.2.8): the answer MUST come from the call's peer.
+        // `from` is required on every signal now (non-nullable in the
+        // model) — a payload without it cannot decode, and a payload
+        // with the wrong sender is ignored. This closes the call-MITM
+        // hole where omitting `from` bypassed the check.
+        if (payload.from.id != s.peer.id) return
         noAnswerJob?.cancel()
         val pc = peerConnection ?: return
         pc.setRemoteDescription(object : SdpObserver {
@@ -621,10 +636,10 @@ object CallManager {
         // missing listener (see onOffer).
         val callId = currentCallId ?: return
         if (payload.callId != callId) return
-        // C6 (2026-12-05): the candidate must come from the call's peer
-        // (absent `from` = older client — callId check only, as above).
+        // R1 (v3.2.8): the candidate MUST come from the call's peer —
+        // `from` is required now (see onAnswer).
         val peerId = currentPeerId ?: return
-        if (payload.from != null && payload.from.id != peerId) return
+        if (payload.from.id != peerId) return
         val pc = peerConnection
         val cand = IceCandidate(
             payload.candidate.sdpMid,
@@ -679,12 +694,12 @@ object CallManager {
     }
 
     private fun onCancel(payload: CallSignalPayload) {
-        // C6 (2026-12-05): the cancel/end must come from the call's peer
+        // R1 (v3.2.8): the cancel/end MUST come from the call's peer
         // (incoming peer, or the session peer when already in a call).
+        // `from` is required now (see onAnswer) — a signal without a
+        // sender, or from anyone else, is ignored.
         val expectedPeer = _incoming.value?.peerId ?: _session.value?.peer?.id
-        if (payload.from != null && expectedPeer != null &&
-            payload.from.id != expectedPeer
-        ) return
+        if (expectedPeer != null && payload.from.id != expectedPeer) return
         // The caller hung up while we were still ringing: stop ringing.
         val inc = _incoming.value
         if (inc != null && inc.callId == payload.callId) {
@@ -978,6 +993,8 @@ object CallManager {
 
     /** Local teardown only (remote side ended/declined, or an error). */
     private fun endCallInternal(message: String?) {
+        // M9: the foreground service ends with the call.
+        stopCallService()
         // A session with a calls row is a finished call: save my history
         // entry before the state is torn down. Setup failures (no row yet)
         // and repeat teardowns (session already null) record nothing.
@@ -1005,6 +1022,7 @@ object CallManager {
         timerJob?.cancel()
         detachCallListeners()
         stopRingtone()
+        if (callId != null) repo.clearCall(callId)
         try {
             peerConnection?.close()
         } catch (e: Exception) {
@@ -1052,6 +1070,7 @@ object CallManager {
 
     private fun clearCurrent() {
         detachCallListeners()
+        currentCallId?.let { repo.clearCall(it) }
         currentCallId = null
         currentPeerId = null
         currentKind = null
@@ -1062,7 +1081,75 @@ object CallManager {
         synchronized(pendingCandidates) { pendingCandidates.clear() }
     }
 
-    // ---------- ringtone + audio mode ----------
+    // ---------- ringtone + audio mode + foreground service ----------
+
+    /**
+     * M9 (v3.2.8): start the call foreground service so the call survives
+     * when the app is backgrounded. Best-effort — a failure to start it
+     * must never break the call itself.
+     */
+    private fun startCallService(peer: Profile, kind: String) {
+        val context = appContext ?: return
+        try {
+            val intent = Intent(context, CallForegroundService::class.java).apply {
+                action = CallForegroundService.ACTION_START
+                putExtra(CallForegroundService.EXTRA_PEER_NAME, peer.fullName.ifBlank { peer.username })
+                putExtra(CallForegroundService.EXTRA_KIND, kind)
+            }
+            ContextCompat.startForegroundService(context, intent)
+        } catch (e: Exception) {
+        }
+    }
+
+    /** M9: stop the call foreground service (call ended). Best-effort. */
+    private fun stopCallService() {
+        val context = appContext ?: return
+        try {
+            val intent = Intent(context, CallForegroundService::class.java).apply {
+                action = CallForegroundService.ACTION_STOP
+            }
+            context.startService(intent)
+        } catch (e: Exception) {
+        }
+    }
+
+    /**
+     * Permissions a call cannot start without — audio: microphone;
+     * video: microphone + camera. Shared by every call entry point
+     * (ChatScreen, CallScreen, MainScreen) so they cannot drift.
+     */
+    fun requiredCallPermissions(kind: String): Array<String> {
+        return if (kind == "video") {
+            arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)
+        } else {
+            arrayOf(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    /**
+     * Bluetooth headset permission (Android 12+ only) — requested
+     * ALONGSIDE the required permissions so a Bluetooth headset
+     * works, but NEVER gates the call: denying it only loses the
+     * headset, the call still starts on the earpiece/speaker.
+     * Empty below Android 12 (the permission does not exist there —
+     * requesting it would deny instantly and block nothing, but
+     * asking for a permission the OS has never heard of is noise).
+     */
+    fun optionalCallPermissions(): Array<String> {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            arrayOf(Manifest.permission.BLUETOOTH_CONNECT)
+        } else {
+            emptyArray()
+        }
+    }
+
+    /** Optional permissions not yet granted — request alongside the
+     *  required ones; a denial never blocks the call. */
+    fun missingOptionalCallPermissions(context: Context): Array<String> {
+        return optionalCallPermissions().filter {
+            ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED
+        }.toTypedArray()
+    }
 
     private fun startRingtone() {
         if (!ringtoneEnabled) return
