@@ -47,7 +47,7 @@ object PushSender {
         return withContext(Dispatchers.IO) {
             // No session (signed out, or the session has not restored yet)
             // means no push — the function would 401 anyway.
-            val accessToken = try {
+            var accessToken = try {
                 Supabase.client.auth.currentAccessTokenOrNull()
             } catch (e: Exception) {
                 null
@@ -55,6 +55,7 @@ object PushSender {
                 Log.w(TAG, "send-push: no session, skipping")
                 return@withContext false
             }
+            var refreshed = false
             var lastError: Exception? = null
             repeat(MAX_ATTEMPTS) { attempt ->
                 try {
@@ -79,12 +80,32 @@ object PushSender {
                     val code = conn.responseCode
                     conn.disconnect()
                     if (code in 200..299) return@withContext true
-                    // 4xx (not allowed, no token, bad request) never heals on retry.
-                    if (code in 400..499) {
+                    // R6 client part (v3.2.8): a 401 means the session
+                    // token expired between the check above and this
+                    // request. Refresh the session ONCE and retry with
+                    // the new token — an expired token heals, unlike
+                    // every other 4xx, which never heals on retry.
+                    if (code == 401 && !refreshed) {
+                        refreshed = true
+                        try {
+                            Supabase.client.auth.refreshCurrentSession()
+                            accessToken = Supabase.client.auth.currentAccessTokenOrNull()
+                                ?: run {
+                                    Log.w(TAG, "send-push: refresh left no session, giving up")
+                                    return@withContext false
+                                }
+                            Log.w(TAG, "send-push: token refreshed after 401, retrying")
+                        } catch (e: Exception) {
+                            Log.w(TAG, "send-push: session refresh failed: ${e.message}")
+                            return@withContext false
+                        }
+                    } else if (code in 400..499) {
+                        // 4xx (not allowed, no token, bad request) never heals on retry.
                         Log.w(TAG, "send-push rejected ($code) for recipient ${recipientId.take(8)}…")
                         return@withContext false
+                    } else {
+                        Log.w(TAG, "send-push failed ($code), attempt ${attempt + 1}/$MAX_ATTEMPTS")
                     }
-                    Log.w(TAG, "send-push failed ($code), attempt ${attempt + 1}/$MAX_ATTEMPTS")
                 } catch (e: Exception) {
                     lastError = e
                     Log.w(TAG, "send-push error, attempt ${attempt + 1}/$MAX_ATTEMPTS: ${e.message}")
