@@ -659,7 +659,7 @@ class MainActivity : ComponentActivity() {
             }
         } catch (e: Exception) {
             AuthViewModel.pendingGoogleError.value =
-                                "Google sign-in failed: ${e.localizedMessage ?: "unknown error"}
+                                "Google sign-in failed: ${e.localizedMessage ?: "unknown error"}"
         }
     }
 
