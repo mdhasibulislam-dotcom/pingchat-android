@@ -5,13 +5,15 @@ import kotlinx.serialization.Serializable
 
 /**
  * WebRTC call signaling payloads — the field names match the web app's
- * js/calls.js shapes, but the transport is Realtime Broadcast (v3.0.0,
- * channels calls:<userId>) so a native user can only call another native
- * user. Events: call-offer / call-answer / ice-candidate / call-decline /
- * call-end / call-cancel.
+ * js/calls.js shapes, but the transport is Realtime Broadcast (v3.0.0)
+ * so a native user can only call another native user. Events:
+ * call-answer / ice-candidate / call-decline / call-end (all on the
+ * per-call channel call:<callId>, v3.2.8 R1). The OFFER is not a
+ * broadcast at all: the pingchat_calls row IS the offer, discovered via
+ * postgres_changes on pingchat_calls (callee side) + the ringing sweep.
  */
 
-/** The caller, as sent in a call-offer (web: payload.from = {id, name}). */
+/** The caller, as recorded on the pingchat_calls row (payload.from = {id, name}). */
 @Serializable
 data class CallPeerInfo(
     @SerialName("id") val id: String,
@@ -45,30 +47,31 @@ data class CallOfferPayload(
 )
 
 /** call-answer: {callId, sdp, from}.
- *  C6 (2026-12-05): `from` is the sender's id — the receiver checks it
- *  against the call's peer (CallManager.onAnswer). Nullable with a
- *  default so payloads from older clients (which do not send it) still
- *  decode; when absent the callId + session checks are the only guard. */
+ *  R1 (v3.2.8): `from` is REQUIRED now — the old nullable-with-default
+ *  let anyone omit it and bypass the peer check (call MITM). Every
+ *  client that can still call (3.2.6+, enforced by the version gate)
+ *  always sends `from`, so a payload without it is forged and fails
+ *  to decode instead of slipping through. */
 @Serializable
 data class CallAnswerPayload(
     @SerialName("callId") val callId: String,
     @SerialName("sdp") val sdp: SdpJson,
-    @SerialName("from") val from: CallPeerInfo? = null
+    @SerialName("from") val from: CallPeerInfo
 )
 
-/** ice-candidate: {callId, candidate, from}. (C6: same `from` check as above.) */
+/** ice-candidate: {callId, candidate, from}. (R1: `from` required, as above.) */
 @Serializable
 data class IceCandidatePayload(
     @SerialName("callId") val callId: String,
     @SerialName("candidate") val candidate: IceCandidateJson,
-    @SerialName("from") val from: CallPeerInfo? = null
+    @SerialName("from") val from: CallPeerInfo
 )
 
-/** call-decline / call-end / call-cancel: {callId, from}. (C6: same `from` check.) */
+/** call-decline / call-end / call-cancel: {callId, from}. (R1: `from` required, as above.) */
 @Serializable
 data class CallSignalPayload(
     @SerialName("callId") val callId: String,
-    @SerialName("from") val from: CallPeerInfo? = null
+    @SerialName("from") val from: CallPeerInfo
 )
 
 /** An incoming call ringing on this device. */
