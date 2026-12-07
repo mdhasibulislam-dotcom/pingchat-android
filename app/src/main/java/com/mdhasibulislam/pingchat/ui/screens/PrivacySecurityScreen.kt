@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -71,6 +72,7 @@ import com.mdhasibulislam.pingchat.data.AutoDeleteTimer
 import com.mdhasibulislam.pingchat.data.DeviceInfo
 import com.mdhasibulislam.pingchat.data.InactiveDeleteAfter
 import com.mdhasibulislam.pingchat.data.MessagesWho
+import com.mdhasibulislam.pingchat.data.Prefs
 import com.mdhasibulislam.pingchat.data.PrivacyRepository
 import com.mdhasibulislam.pingchat.data.PrivacySettings
 import com.mdhasibulislam.pingchat.data.Profile
@@ -157,6 +159,12 @@ fun PrivacySecurityScreen(
     var emailError by remember { mutableStateOf<String?>(null) }
 
     val myDeviceId = remember { PrivacyRepository.deviceId(context) }
+
+    // v3.2.8: "Hide in App Switcher" is a per-device Prefs flag (not a
+    // server setting) — MainActivity applies it in onResume, so flipping
+    // it here takes effect as soon as the user navigates back.
+    val prefs = remember { Prefs(context) }
+    var hideInSwitcher by remember { mutableStateOf(prefs.hideInAppSwitcher) }
 
     fun refresh() {
         scope.launch {
@@ -406,6 +414,23 @@ fun PrivacySecurityScreen(
                             onClick = { optionTarget = "messages" }
                         )
                     }
+                    // v3.2.8: FLAG_SECURE alternative — opt-in, per-device
+                    // (Prefs, not a server setting), so it works even when
+                    // the privacy settings above failed to load. ON hides
+                    // the app's content in the recent-apps switcher (and
+                    // blocks screenshots/recordings while on); OFF is the
+                    // normal behaviour since 5 Dec 2026.
+                    CardDivider()
+                    ToggleRow(
+                        icon = Icons.Filled.VisibilityOff,
+                        title = "Hide in App Switcher",
+                        subtitle = "Hide this app's content in the recent-apps screen",
+                        checked = hideInSwitcher,
+                        onCheckedChange = {
+                            prefs.hideInAppSwitcher = it
+                            hideInSwitcher = it
+                        }
+                    )
                 }
 
                 Spacer(Modifier.height(24.dp))
