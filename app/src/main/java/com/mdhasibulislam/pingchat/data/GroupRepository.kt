@@ -91,6 +91,9 @@ class GroupRepository {
                 filter { eq("id", conversationId) }
             }.decodeSingleOrNull<Conversation>() ?: return null
             if (!conv.isGroup) return null
+            // v3.2.8: resolve an old chat-photos group avatar to a signed
+            // URL (see MediaUrls.resolveGroupAvatarUrl).
+            val convResolved = conv.copy(groupAvatarUrl = MediaUrls.resolveGroupAvatarUrl(conv.groupAvatarUrl))
             val parts = client.from("pingchat_conversation_participants").select {
                 filter { eq("conversation_id", conversationId) }
             }.decodeList<Participant>()
@@ -103,7 +106,7 @@ class GroupRepository {
             }
             val members = parts.map { GroupMember(it, profiles[it.userId]) }
             val myRole = parts.firstOrNull { it.userId == me }?.role ?: return null
-            GroupInfo(conv, members, myRole, me)
+            GroupInfo(convResolved, members, myRole, me)
         } catch (e: Exception) {
             null
         }
