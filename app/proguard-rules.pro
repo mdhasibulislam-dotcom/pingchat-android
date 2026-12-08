@@ -12,7 +12,7 @@
 # launch or decodes every list to nothing.
 
 # --- kotlinx-serialization (standard rules) ---
--keepattributes *Annotation*, InnerClasses
+-keepattributes *Annotation*,InnerClasses,Signature,EnclosingMethod
 -dontnote kotlinx.serialization.**
 -keepclassmembers class kotlinx.serialization.json.** {
     *** Companion;
@@ -40,6 +40,22 @@
 # --- WebRTC (org.webrtc via io.github.webrtc-sdk:android) ---
 -keep class org.webrtc.** { *; }
 -keepclassmembers class org.webrtc.** { *; }
+
+# --- WebRTC M144+: JNI_OnLoad requires org.jni_zero (v3.2.10) ---
+# Since WebRTC M144 the native library does FindClass("org/jni_zero/JniInit")
+# inside JNI_OnLoad. Without these 17 classes the release build aborts on
+# every call — 3.2.8/3.2.9 shipped without them because R8 stripped them
+# and no keep rule existed. Debug builds never strip, which is why no call
+# test caught it. (Verified live: 3.2.7 debug dex has all 17, 3.2.9 release
+# dex has zero.)
+-keep class org.jni_zero.** { *; }
+-keepclassmembers class org.jni_zero.** { *; }
+
+# Any class holding native methods must keep those names, or the JNI binding
+# that pairs them by signature finds nothing.
+-keepclasseswithmembernames class * {
+    native <methods>;
+}
 
 # --- Firebase Messaging (token + service entry points) ---
 -keep class com.google.firebase.messaging.** { *; }
