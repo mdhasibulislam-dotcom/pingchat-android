@@ -1756,7 +1756,7 @@ private fun EncryptionNotice() {
                 modifier = Modifier.size(12.dp)
             )
             Text(
-                text = "Messages are end-to-end encrypted. No one outside of this chat, not even PingChat, can read or listen to them.",
+                text = "Messages are encrypted in transit and storage. Only you and the people in this chat can read them in the app.",
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.muted,
                 fontSize = 11.sp
