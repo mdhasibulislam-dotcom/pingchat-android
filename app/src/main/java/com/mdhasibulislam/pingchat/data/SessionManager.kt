@@ -13,6 +13,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -302,14 +303,46 @@ object SessionManager {
         val ctx = appContext
         if (ctx != null && !Prefs(ctx).notificationsEnabled) return
         try {
-            val token = Supabase.fcmToken() ?: return
+            // v3.2.10: Firebase may not have issued a token yet right after
+            // install, and the old code silently gave up forever on a null
+            // here — that is how 3.2.9 lost its token. Retry a few times.
+            var token: String? = null
+            for (attempt in 0 until 3) {
+                token = Supabase.fcmToken()
+                if (token != null) break
+                if (attempt < 2) delay(5_000)
+            }
+            val finalToken = token ?: return
             Supabase.client.from("pingchat_profiles").update({
-                set("fcm_token", token)
+                set("fcm_token", finalToken)
             }) {
                 filter { eq("id", uid) }
             }
         } catch (e: Exception) {
             // push token is best-effort
+        }
+    }
+
+    /**
+     * FCM delivered or rotated a token while signed in — save it now (v3.2.10).
+     * Called from PingChatMessagingService.onNewToken, which used to be a
+     * no-op: a rotated token never reached the profile, the stored one died,
+     * send-push deleted it, and pushes stopped until the next sign-in.
+     */
+    fun onFcmTokenRefreshed(token: String) {
+        val uid = _user.value?.uid ?: return
+        scope.launch {
+            try {
+                val ctx = appContext
+                if (ctx != null && !Prefs(ctx).notificationsEnabled) return@launch
+                Supabase.client.from("pingchat_profiles").update({
+                    set("fcm_token", token)
+                }) {
+                    filter { eq("id", uid) }
+                }
+            } catch (e: Exception) {
+                // push token is best-effort
+            }
         }
     }
 
