@@ -40,8 +40,11 @@ class PingChatMessagingService : FirebaseMessagingService() {
 
     override fun onNewToken(token: String) {
         super.onNewToken(token)
-        // The token is saved on the next sign-in / app start (SessionManager
-        // reads FirebaseMessaging.token); nothing to do here.
+        // v3.2.10: a rotated token must be saved now. This used to be a
+        // no-op ("saved on the next sign-in"), so a token rotated while
+        // signed in never reached the profile — the stored one died,
+        // send-push deleted it, and pushes stopped until the next sign-in.
+        SessionManager.onFcmTokenRefreshed(token)
     }
 
     override fun onMessageReceived(message: RemoteMessage) {
