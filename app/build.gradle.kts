@@ -21,8 +21,8 @@ android {
         // project (tjsalnhtuqqigyhvgpnb). Same package name, so this
         // installs over v2.0.9 — but Supabase Auth is a separate system,
         // so users must register fresh accounts.
-        versionCode = 31
-        versionName = "3.2.9"
+        versionCode = 32
+        versionName = "3.2.10"
 
         // WebRTC native libs only ship arm64-v8a + armeabi-v7a — the x86
         // ABIs bloat the APK with libs no phone uses (2026-12-05: this
