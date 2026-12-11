@@ -15,3 +15,13 @@
 local.properties
 *.apk
 *.aab
+
+# Signing keys and secrets — never commit. CI restores app/debug.keystore
+# from the tracked, encrypted debug.keystore.enc; the restored file and
+# any real release keystore must stay out of git.
+*.keystore
+*.jks
+keystore.properties
+.env
+.env.*
+!.env.example
