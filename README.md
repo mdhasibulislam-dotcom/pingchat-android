@@ -1,4 +1,4 @@
-# PingChat — native Android app (v3.2.10, Supabase)
+# PingChat — native Android app (v3.2.11, Supabase)
 
 A real native Android app for PingChat, written in **Kotlin + Jetpack Compose
 (Material 3)**. Since v3.0.0 the Android app runs on **Supabase** (Auth +
@@ -14,7 +14,7 @@ Auth is separate; old Firebase users, friends and chats do NOT carry over).
 - Package: `com.mdhasibulislam.pingchat`
 - minSdk 24, targetSdk 37, AGP 9.1.1, Gradle 9.3.1, JVM 17
 
-## What works in v3.2.10
+## What works in v3.2.11
 
 - **Login / register with email OR username** (username availability check,
   forgot password) and **Continue with Google** (Google provider enabled in
@@ -69,8 +69,8 @@ Auth is separate; old Firebase users, friends and chats do NOT carry over).
   here, like the web app).
 - **Real audio / video calls (WebRTC)** — same OpenRelay TURN relay as the
   web app, so calls work between two phones on mobile data. Signaling runs
-  over Realtime Broadcast (per-call private channels `call:<callId>`
-  since v3.2.8). 30s
+  over Realtime Broadcast (private per-user topics `user-<uid>` since
+  2026-12-11). 30s
   no-answer → missed, busy → auto-decline, mute / speaker / camera / flip.
   Audio mode shows the big avatar + name + timer; video shows remote
   fullscreen + local preview corner.
@@ -154,6 +154,21 @@ All of this is in the Supabase dashboard for project
    `data/SupabaseClient.kt` is public client config
    and is committed **on purpose**. Never add a service_role key or any
    secret here.
+6. **Private Realtime channels — apply the SQL BEFORE/WITH this
+   release.** Since 2026-12-11 the app joins call signaling, typing
+   and presence as PRIVATE channels on exactly these topics (shared
+   with the web client): call signaling to a user `user-<uid>`,
+   typing `conv-<conversation_id>`, presence `presence-global`. The
+   client sends its session JWT via Realtime `setAuth`, and the
+   server authorizes each join against `realtime.messages` policies.
+   **Until the backend SQL with policies for these topics is applied
+   on the live project, those joins are refused** — calls will not
+   connect signaling, typing indicators and online presence will not
+   work (chat message delivery itself is unaffected). So: apply that
+   SQL first (or in the same release window), then ship this build.
+   Only after every client (Android + web) is on private channels,
+   turn **OFF** "Allow public access to channels" in the dashboard
+   (Realtime settings) — doing it earlier breaks older builds.
 
 ## Push notifications (FCM via the send-push Edge Function)
 
@@ -186,14 +201,79 @@ GitHub Actions (`.github/workflows/android.yml`) runs on every push to
 `main`, every pull request against `main`, and manual dispatch: lint
 (blocking), unit tests (`testDebugUnitTest`), then debug + release APKs
 as workflow artifacts (`pingchat-debug-apk`, `pingchat-release-apk`).
-CI restores `app/debug.keystore` from the tracked, encrypted
-`debug.keystore.enc` (passphrase in the `DEBUG_KEYSTORE_PASS` repo
-secret), so every CI build is signed with the SAME key and installs as
-an update over the previous build. The restored keystore itself is
-git-ignored and must never be committed. It is a public DEBUG key —
-the release APK is signed with it only as a stopgap and must never be
-presented as a Play Store release; a real release keystore in CI
-secrets is still an open item.
+Debug builds use the standard debug key (a local, git-ignored
+`app/debug.keystore` if present, otherwise the auto-generated one) and
+need no secrets. Release builds are signed ONLY with the owner's real
+release keystore from CI secrets — see "Release signing" below. There
+is no fallback: a release build without the signing secrets fails with
+a clear error instead of silently using the public debug key (the old
+tracked `debug.keystore.enc` was removed from the repo on 2026-12-11;
+it still exists in git history, which is exactly why that key must
+never sign a release again).
+
+## Release signing (owner: do this once)
+
+The release keystore is YOUR signing identity. It is never committed
+to this repo and nobody else should create it for you. Losing it means
+you can never update the app under the same identity again — back it
+up somewhere safe (password manager / encrypted backup), together with
+its passwords.
+
+1. Create the keystore on your own computer (JDK 17 provides
+   `keytool`). Replace the placeholders; choose strong passwords and
+   remember them — you will type them again in step 3:
+
+   ```bash
+   keytool -genkeypair -v \
+     -keystore pingchat-release.keystore \
+     -alias <YOUR_KEY_ALIAS> \
+     -keyalg RSA -keysize 2048 -validity 10000
+   ```
+
+   `keytool` asks for a keystore password, your name/organisation
+   details, and a key password (press Enter to reuse the keystore
+   password, or set a different one — either way, record both).
+   Keep `pingchat-release.keystore` OUTSIDE the repo folder so it can
+   never be committed by accident (`*.keystore` is git-ignored too).
+
+2. Base64-encode it for GitHub (one line, no wrapping):
+
+   ```bash
+   # Linux:
+   base64 -w 0 pingchat-release.keystore > keystore-base64.txt
+   # macOS:
+   base64 -i pingchat-release.keystore | tr -d '\n' > keystore-base64.txt
+   # Windows PowerShell:
+   # [Convert]::ToBase64String([IO.File]::ReadAllBytes("pingchat-release.keystore")) | Out-File -Encoding ascii keystore-base64.txt
+   ```
+
+3. In the GitHub repo: **Settings → Secrets and variables → Actions →
+   New repository secret**, add exactly these four secrets:
+
+   | Secret name | Value |
+   |---|---|
+   | `KEYSTORE_BASE64` | the whole contents of `keystore-base64.txt` |
+   | `KEYSTORE_PASSWORD` | the keystore password from step 1 |
+   | `KEY_ALIAS` | the alias you chose (`<YOUR_KEY_ALIAS>`) |
+   | `KEY_PASSWORD` | the key password from step 1 |
+
+   Then delete `keystore-base64.txt`. CI decodes the keystore into the
+   runner's temp folder and passes `KEYSTORE_PATH`,
+   `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD` to Gradle
+   (`app/build.gradle.kts` reads only those environment variables).
+   To build a release locally instead, set the same four variables
+   (with `KEYSTORE_PATH` pointing at your keystore file) and run
+   `./gradlew assembleRelease`.
+
+4. **Warning — new key = reinstall for existing users.** Builds up to
+   3.2.10 were signed with the public debug key. Android only installs
+   an update over an existing app when the signing key matches, so the
+   first release signed with your new keystore will NOT install over
+   the old APK: every existing user must uninstall the old app first,
+   then install the new one (accounts/chats live on the server, so
+   they just log in again; local app data is lost). Tell users this
+   before publishing that build. From then on, always sign with this
+   same keystore so updates install normally.
 
 ## Project layout
 
@@ -243,8 +323,9 @@ docs/
 
 ## Not yet
 
-- Real release signing key / Play Store listing (release APK still uses
-  the public debug key as a stopgap — see Building).
+- Play Store listing. (Release signing now requires the owner's own
+  keystore in CI secrets — see "Release signing" above; until those
+  secrets are added, CI release builds fail on purpose.)
 - Server-side MFA (AAL) enforcement in RLS — the 2FA gate is currently
   enforced by the app UI plus calls staying off while pending.
 - Group calls (calls are 1-to-1 only).

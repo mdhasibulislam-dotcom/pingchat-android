@@ -7,8 +7,8 @@ import kotlinx.serialization.Serializable
  * WebRTC call signaling payloads — the field names match the web app's
  * js/calls.js shapes, but the transport is Realtime Broadcast (v3.0.0)
  * so a native user can only call another native user. Events:
- * call-answer / ice-candidate / call-decline / call-end (all on the
- * per-call channel call:<callId>, v3.2.8 R1). The OFFER is not a
+ * call-answer / ice-candidate / call-decline / call-end (all sent to
+ * the peer's private topic `user-<uid>`, 2026-12-11). The OFFER is not a
  * broadcast at all: the pingchat_calls row IS the offer, discovered via
  * postgres_changes on pingchat_calls (callee side) + the ringing sweep.
  */

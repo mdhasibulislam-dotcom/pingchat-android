@@ -21,8 +21,8 @@ android {
         // project (tjsalnhtuqqigyhvgpnb). Same package name, so this
         // installs over v2.0.9 — but Supabase Auth is a separate system,
         // so users must register fresh accounts.
-        versionCode = 32
-        versionName = "3.2.10"
+        versionCode = 33
+        versionName = "3.2.11"
 
         // WebRTC native libs only ship arm64-v8a + armeabi-v7a — the x86
         // ABIs bloat the APK with libs no phone uses (2026-12-05: this
@@ -33,35 +33,65 @@ android {
         }
     }
 
-    // All debug builds share one debug keystore, so every CI build is
-    // signed with the SAME key and installs as an update over the previous
-    // debug APK. (Without this, each GitHub runner generates its own debug
-    // key and Android refuses to install the new build over the old one.)
-    // The keystore file itself is NOT committed (it is git-ignored); CI
-    // restores it from the tracked, encrypted debug.keystore.enc.
-    // This is a DEBUG key only — never use it for a Play Store release.
+    // Signing (2026-12-11): release builds are signed ONLY with the
+    // owner's real release keystore, supplied through environment
+    // variables (locally) or CI secrets (GitHub Actions) — never from
+    // a file committed to this repo, and never with the public debug
+    // key. Required for any release task:
+    //   KEYSTORE_PATH, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD
+    // If a release task is requested without them, configuration
+    // fails with a clear error instead of silently producing an APK
+    // anyone could re-sign. Debug builds are unaffected: they use
+    // app/debug.keystore when that (git-ignored) file exists locally,
+    // otherwise the standard auto-generated debug key.
+    // See "Release signing" in README.md for keystore creation steps.
     signingConfigs {
         getByName("debug") {
-            storeFile = file("debug.keystore")
-            storePassword = "android"
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
+            val localDebugKeystore = file("debug.keystore")
+            if (localDebugKeystore.exists()) {
+                storeFile = localDebugKeystore
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
+            // No local file: leave AGP's default debug signing config
+            // (auto-generated ~/.android/debug.keystore) untouched.
         }
-        // M11 (v3.2.8): release signing exists now — but STOPGAP: it points
-        // at the SAME public debug keystore (the only key in this repo;
-        // its passwords are the well-known "android"). A release APK
-        // signed with it installs fine over the debug builds (same key),
-        // which is what APKPure distribution needs today — but it is NOT
-        // a production signing identity: anyone with the repo can sign an
-        // "update". BEFORE any Play Store submission, generate a real
-        // release keystore, store it as a CI secret, and point this
-        // config at it. Until then, never present this APK as a store
-        // release.
         create("release") {
-            storeFile = file("debug.keystore")
-            storePassword = "android"
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
+            val keystorePath = System.getenv("KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
+            val keystorePassword = System.getenv("KEYSTORE_PASSWORD")?.takeIf { it.isNotBlank() }
+            val keyAliasEnv = System.getenv("KEY_ALIAS")?.takeIf { it.isNotBlank() }
+            val keyPasswordEnv = System.getenv("KEY_PASSWORD")?.takeIf { it.isNotBlank() }
+            val missing = listOfNotNull(
+                "KEYSTORE_PATH".takeIf { keystorePath == null },
+                "KEYSTORE_PASSWORD".takeIf { keystorePassword == null },
+                "KEY_ALIAS".takeIf { keyAliasEnv == null },
+                "KEY_PASSWORD".takeIf { keyPasswordEnv == null }
+            )
+            val releaseRequested = gradle.startParameter.taskNames.any { task ->
+                task.contains("release", ignoreCase = true) ||
+                    task == "build" || task.endsWith(":build")
+            }
+            if (missing.isNotEmpty() && releaseRequested) {
+                throw GradleException(
+                    "Release signing is not configured: missing environment " +
+                        "variable(s) ${missing.joinToString(", ")}. Release builds " +
+                        "are never signed with the public debug key. Create your own " +
+                        "release keystore and set KEYSTORE_PATH, KEYSTORE_PASSWORD, " +
+                        "KEY_ALIAS and KEY_PASSWORD (in CI: the GitHub Actions " +
+                        "secrets described in README.md, \"Release signing\"). " +
+                        "Debug builds (assembleDebug) do not need them."
+                )
+            }
+            if (missing.isEmpty()) {
+                storeFile = file(keystorePath!!)
+                storePassword = keystorePassword
+                keyAlias = keyAliasEnv
+                keyPassword = keyPasswordEnv
+            }
+            // Missing + no release task (lintDebug, testDebugUnitTest,
+            // assembleDebug, IDE sync): leave the config empty so those
+            // keep working; a release task fails above, before building.
         }
     }
 

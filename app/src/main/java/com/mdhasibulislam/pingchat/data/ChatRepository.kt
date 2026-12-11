@@ -793,9 +793,13 @@ class ChatRepository {
     }
 
     /** Typing channel for one open chat (cached, subscribed once).
-     *  C6 (2026-12-05): private, participants only (same as room). */
+     *  Private topic `conv-<conversation_id>` (2026-12-11, shared
+     *  with the web client — see RealtimeTopics): realtime.messages
+     *  policies allow only conversation participants to send/receive.
+     *  Until those policies are applied on the server the join is
+     *  refused and typing simply does not show (best-effort). */
     private suspend fun typingChannel(conversationId: String): RealtimeChannel {
-        val name = "typing:$conversationId"
+        val name = RealtimeTopics.conversation(conversationId)
         val channel = RealtimeChannels.get(name) {
             client.realtime.channel(name) { isPrivate = true }
         }
@@ -925,7 +929,9 @@ class ChatRepository {
     // ---------- presence (who is online) + global feed (SessionManager) ----------
 
     /**
-     * The "online" presence channel. Presence key = user id (same as the web app).
+     * The `presence-global` presence channel (private, any signed-in
+     * user — see RealtimeTopics). Presence key = user id (same as the
+     * web app).
      *
      * Creation only — this does NOT subscribe. The presence listener must be
      * attached BEFORE subscribing (see SessionManager.startPresence): the
@@ -935,8 +941,8 @@ class ChatRepository {
      * [subscribePresence], after the collector is running.
      */
     suspend fun presenceChannel(myId: String): RealtimeChannel {
-        return RealtimeChannels.get("online") {
-            client.realtime.channel("online") {
+        return RealtimeChannels.get(RealtimeTopics.PRESENCE) {
+            client.realtime.channel(RealtimeTopics.PRESENCE) {
                 presence { key = myId }
                 // C6 (2026-12-05): private channel — any authenticated
                 // user may join; per-peer visibility stays UI-enforced.
@@ -946,12 +952,12 @@ class ChatRepository {
     }
 
     /**
-     * Subscribe the "online" channel (blocks until SUBSCRIBED, 10s cap in
+     * Subscribe the presence channel (blocks until SUBSCRIBED, 10s cap in
      * RealtimeChannels). Call only AFTER the presenceFlow collector is
      * attached — never before.
      */
     suspend fun subscribePresence() {
-        RealtimeChannels.ensureSubscribed("online", block = true)
+        RealtimeChannels.ensureSubscribed(RealtimeTopics.PRESENCE, block = true)
     }
 
     /** Emits (joinedUserIds, leftUserIds) on every presence change. */

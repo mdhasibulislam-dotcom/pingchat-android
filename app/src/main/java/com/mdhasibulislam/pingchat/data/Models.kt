@@ -217,14 +217,16 @@ data class CallHistoryItem(
     val peer: Profile?
 )
 
-/** Typing broadcast payload on channel "typing:<conversationId>". */
+/** Typing broadcast payload on the private channel `conv-<conversation_id>`.
+ *  Sender field is `user_id` (unchanged — web client compatible). */
 @Serializable
 data class TypingPayload(
     @SerialName("user_id") val userId: String,
     @SerialName("name") val name: String = ""
 )
 
-/** Presence state tracked on the "online" channel. */
+/** Presence state tracked on the private `presence-global` channel.
+ *  Sender field is `user_id` (unchanged — web client compatible). */
 @Serializable
 data class PresenceState(
     @SerialName("user_id") val userId: String = "",

@@ -49,8 +49,8 @@ import java.util.UUID
 
 /**
  * Real audio/video calls: WebRTC peer connection + Realtime Broadcast
- * signaling (v3.0.0 — per-call channels call:<callId> since v3.2.8 R1,
- * replacing the calls:<userId> topic). One call at a time, app-wide:
+ * signaling (v3.0.0 — private per-user topics `user-<uid>` since
+ * 2026-12-11, see RealtimeTopics). One call at a time, app-wide:
  * the incoming-call dialog and the in-call screen are rendered from
  * MainScreen, whatever tab the user is on.
  *
@@ -454,7 +454,7 @@ object CallManager {
             // never learned the caller's (relay) addresses and media
             // could never connect. attachCallListeners is idempotent per
             // callId, so the acceptCall attach below is a harmless no-op.
-            scope.launch { repo.markCallRowReady(payload.callId) }
+            scope.launch { repo.markCallRowReady(payload.callId, payload.from.id) }
             attachCallListeners(payload.callId, outgoing = false)
             _incoming.value = IncomingCall(
                 callId = payload.callId,
