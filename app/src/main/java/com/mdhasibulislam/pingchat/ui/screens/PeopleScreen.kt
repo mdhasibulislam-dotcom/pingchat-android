@@ -42,7 +42,7 @@ import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -81,16 +81,16 @@ fun PeopleScreen(
     onOpenChat: (String) -> Unit,
     onPreview: (Profile, FriendState) -> Unit
 ) {
-    val users by viewModel.users.collectAsState()
-    val requests by viewModel.requests.collectAsState()
-    val sentRequests by viewModel.sentRequests.collectAsState()
-    val mutualCounts by viewModel.mutualCounts.collectAsState()
-    val statuses by viewModel.statuses.collectAsState()
-    val loading by viewModel.loading.collectAsState()
-    val error by viewModel.error.collectAsState()
-    val openedConversation by viewModel.openedConversation.collectAsState()
-    val onlineIds by SessionManager.onlineIds.collectAsState()
-    val myProfile by SessionManager.profile.collectAsState()
+    val users by viewModel.users.collectAsStateWithLifecycle()
+    val requests by viewModel.requests.collectAsStateWithLifecycle()
+    val sentRequests by viewModel.sentRequests.collectAsStateWithLifecycle()
+    val mutualCounts by viewModel.mutualCounts.collectAsStateWithLifecycle()
+    val statuses by viewModel.statuses.collectAsStateWithLifecycle()
+    val loading by viewModel.loading.collectAsStateWithLifecycle()
+    val error by viewModel.error.collectAsStateWithLifecycle()
+    val openedConversation by viewModel.openedConversation.collectAsStateWithLifecycle()
+    val onlineIds by SessionManager.onlineIds.collectAsStateWithLifecycle()
+    val myProfile by SessionManager.profile.collectAsStateWithLifecycle()
     val colors = pingChatColors
     var query by remember { mutableStateOf("") }
     // 0 = Requests, 1 = All Users (mockup order: Requests first).

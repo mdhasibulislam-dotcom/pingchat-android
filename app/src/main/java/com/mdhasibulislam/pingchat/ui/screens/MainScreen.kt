@@ -38,7 +38,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -111,20 +111,20 @@ fun MainScreen(
     val chatsViewModel: ChatsViewModel = viewModel()
     val peopleViewModel: PeopleViewModel = viewModel()
     val profileViewModel: ProfileViewModel = viewModel()
-    val onlineIds by SessionManager.onlineIds.collectAsState()
+    val onlineIds by SessionManager.onlineIds.collectAsStateWithLifecycle()
     val colors = pingChatColors
 
     // v3.1.0: full public profile screen (worker F), opened from the
     // People-tab preview dialog ("View profile") or from a mutual
     // friend / recent viewer inside the profile itself.
     var publicProfile by remember { mutableStateOf<Pair<Profile, FriendState>?>(null) }
-    val statuses by peopleViewModel.statuses.collectAsState()
-    val friends by peopleViewModel.friends.collectAsState()
-    val mutualFriends by peopleViewModel.mutualFriends.collectAsState()
-    val profileViewCount by peopleViewModel.profileViewCount.collectAsState()
-    val profileVisibility by peopleViewModel.visibility.collectAsState()
-    val openedConversation by peopleViewModel.openedConversation.collectAsState()
-    val playbackState by VoicePlaybackManager.state.collectAsState()
+    val statuses by peopleViewModel.statuses.collectAsStateWithLifecycle()
+    val friends by peopleViewModel.friends.collectAsStateWithLifecycle()
+    val mutualFriends by peopleViewModel.mutualFriends.collectAsStateWithLifecycle()
+    val profileViewCount by peopleViewModel.profileViewCount.collectAsStateWithLifecycle()
+    val profileVisibility by peopleViewModel.visibility.collectAsStateWithLifecycle()
+    val openedConversation by peopleViewModel.openedConversation.collectAsStateWithLifecycle()
+    val playbackState by VoicePlaybackManager.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
     LaunchedEffect(publicProfile) {
@@ -184,7 +184,7 @@ fun MainScreen(
     // Show a call error from the public profile as a toast — only while
     // the public profile is open, because PeopleScreen shows the same
     // error inline when it is visible.
-    val peopleError by peopleViewModel.error.collectAsState()
+    val peopleError by peopleViewModel.error.collectAsStateWithLifecycle()
     LaunchedEffect(peopleError, publicProfile) {
         if (publicProfile == null) return@LaunchedEffect
         peopleError?.let { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }

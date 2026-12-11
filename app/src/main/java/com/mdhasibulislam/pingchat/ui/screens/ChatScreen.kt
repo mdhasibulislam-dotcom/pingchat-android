@@ -61,11 +61,12 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -132,6 +133,7 @@ import com.mdhasibulislam.pingchat.ui.theme.pingChatColors
 import com.mdhasibulislam.pingchat.ui.viewmodel.CallViewModel
 import com.mdhasibulislam.pingchat.ui.viewmodel.ChatViewModel
 import io.github.jan.supabase.postgrest.from
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.buildJsonObject
@@ -192,43 +194,44 @@ fun ChatScreen(
 ) {
     val factory = remember(conversationId) { ChatViewModelFactory(conversationId) }
     val viewModel: ChatViewModel = viewModel(factory = factory)
-    val messages by viewModel.messages.collectAsState()
-    val peer by viewModel.peer.collectAsState()
-    val peerLastReadAt by viewModel.peerLastReadAt.collectAsState()
-    val reactions by viewModel.reactions.collectAsState()
-    val typingPeer by viewModel.typingPeer.collectAsState()
-    val sending by viewModel.sending.collectAsState()
-    val error by viewModel.error.collectAsState()
-    val replyTo by viewModel.replyTo.collectAsState()
-    val deliveredIds by viewModel.deliveredIds.collectAsState()
-    val voiceDurations by viewModel.voiceDurations.collectAsState()
+    val messages by viewModel.messages.collectAsStateWithLifecycle()
+    val loadingOlder by viewModel.loadingOlder.collectAsStateWithLifecycle()
+    val peer by viewModel.peer.collectAsStateWithLifecycle()
+    val peerLastReadAt by viewModel.peerLastReadAt.collectAsStateWithLifecycle()
+    val reactions by viewModel.reactions.collectAsStateWithLifecycle()
+    val typingPeer by viewModel.typingPeer.collectAsStateWithLifecycle()
+    val sending by viewModel.sending.collectAsStateWithLifecycle()
+    val error by viewModel.error.collectAsStateWithLifecycle()
+    val replyTo by viewModel.replyTo.collectAsStateWithLifecycle()
+    val deliveredIds by viewModel.deliveredIds.collectAsStateWithLifecycle()
+    val voiceDurations by viewModel.voiceDurations.collectAsStateWithLifecycle()
     // v3.1.0 voice (worker D): the global VoicePlaybackManager owns
     // playback and the VoiceRecorder owns recording — the ViewModel's
     // recording/playing flows are no longer read here.
     val voiceRecorder = remember { VoiceRecorder() }
-    val isVoiceRecording by voiceRecorder.isRecording.collectAsState()
-    val voiceLocked by voiceRecorder.locked.collectAsState()
-    val playbackState by VoicePlaybackManager.state.collectAsState()
+    val isVoiceRecording by voiceRecorder.isRecording.collectAsStateWithLifecycle()
+    val voiceLocked by voiceRecorder.locked.collectAsStateWithLifecycle()
+    val playbackState by VoicePlaybackManager.state.collectAsStateWithLifecycle()
     var voiceAllowed by remember { mutableStateOf(true) }
     var voiceSending by remember { mutableStateOf(false) }
     val chatRepo = remember { ChatRepository() }
     val privacyRepo = remember { PrivacyRepository() }
-    val onlineIds by SessionManager.onlineIds.collectAsState()
+    val onlineIds by SessionManager.onlineIds.collectAsStateWithLifecycle()
     val myId = viewModel.myId
     val colors = pingChatColors
     // v3.1.0: group header / edit / forward / search / pin state.
-    val isGroup by viewModel.isGroup.collectAsState()
-    val groupName by viewModel.groupName.collectAsState()
-    val groupAvatarUrl by viewModel.groupAvatarUrl.collectAsState()
-    val groupInfo by viewModel.groupInfo.collectAsState()
-    val pinnedMessage by viewModel.pinnedMessage.collectAsState()
-    val editingMessage by viewModel.editingMessage.collectAsState()
-    val searchQuery by viewModel.searchQuery.collectAsState()
-    val searchMatches by viewModel.searchMatches.collectAsState()
-    val searchMatchIndex by viewModel.searchMatchIndex.collectAsState()
-    val forwardTargets by viewModel.forwardTargets.collectAsState()
-    val canSeePeerLastSeen by viewModel.canSeePeerLastSeen.collectAsState()
-    val autoDeleteTimer by viewModel.autoDeleteTimer.collectAsState()
+    val isGroup by viewModel.isGroup.collectAsStateWithLifecycle()
+    val groupName by viewModel.groupName.collectAsStateWithLifecycle()
+    val groupAvatarUrl by viewModel.groupAvatarUrl.collectAsStateWithLifecycle()
+    val groupInfo by viewModel.groupInfo.collectAsStateWithLifecycle()
+    val pinnedMessage by viewModel.pinnedMessage.collectAsStateWithLifecycle()
+    val editingMessage by viewModel.editingMessage.collectAsStateWithLifecycle()
+    val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
+    val searchMatches by viewModel.searchMatches.collectAsStateWithLifecycle()
+    val searchMatchIndex by viewModel.searchMatchIndex.collectAsStateWithLifecycle()
+    val forwardTargets by viewModel.forwardTargets.collectAsStateWithLifecycle()
+    val canSeePeerLastSeen by viewModel.canSeePeerLastSeen.collectAsStateWithLifecycle()
+    val autoDeleteTimer by viewModel.autoDeleteTimer.collectAsStateWithLifecycle()
     val senderNames = viewModel.senderNames
 
     val peerOnline = peer?.let { onlineIds.contains(it.id) } ?: false
@@ -306,6 +309,8 @@ fun ChatScreen(
         val state = if (profile.id == peer?.id) FriendState.FRIENDS
         else try {
             friendsRepo.friendshipStatus(profile.id)
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             FriendState.NONE
         }
@@ -315,27 +320,37 @@ fun ChatScreen(
         profileVisibility = fallback to fallback
         profileMutualFriends = try {
             profileRepo.loadMutualFriends(profile.id)
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             emptyList()
         }
         profileViewCount = try {
             profileRepo.profileViewCount(profile.id)
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             0L
         }
         try {
             profileRepo.recordProfileView(profile.id)
             profileViewCount = profileRepo.profileViewCount(profile.id)
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             // views are best-effort
         }
         profileVisibility = try {
             privacyRepo.canSeeBioOf(profile.id) to privacyRepo.canSeeLastSeen(profile.id)
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             fallback to fallback
         }
         peerBlocked = try {
             privacyRepo.isBlockedByMe(profile.id)
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             false
         }
@@ -378,6 +393,8 @@ fun ChatScreen(
         val p = peer ?: return@LaunchedEffect
         peerBlocked = try {
             privacyRepo.isBlockedByMe(p.id)
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             false
         }
@@ -385,6 +402,8 @@ fun ChatScreen(
         val item = try {
             chatRepo.loadConversations()
                 .firstOrNull { it.conversation.id == conversationId }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             null
         }
@@ -398,6 +417,8 @@ fun ChatScreen(
         if (uri == null) return@rememberLauncherForActivityResult
         val bytes = try {
             context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             null
         } ?: return@rememberLauncherForActivityResult
@@ -481,6 +502,8 @@ fun ChatScreen(
                 val cid = if (nested != null) {
                     try {
                         chatRepo.getOrCreateConversation(nested.id)
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (_: Exception) {
                         null
                     }
@@ -548,6 +571,8 @@ fun ChatScreen(
             scope.launch {
                 val cid = try {
                     chatRepo.getOrCreateConversation(profile.id)
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (_: Exception) {
                     null
                 }
@@ -666,10 +691,27 @@ fun ChatScreen(
     }
 
     val displayItems = remember(messages) { buildDisplayItems(messages).asReversed() }
-    LaunchedEffect(messages.size) {
+    // Keyed on the NEWEST message, not the count: loading an older page
+    // grows the list too, and that must not yank the user to the bottom.
+    LaunchedEffect(messages.lastOrNull()?.id) {
         // Do not yank the list while the user is jumping between search
         // matches — a new message arriving mid-search must not scroll.
         if (searchQuery.isBlank() && messages.isNotEmpty()) listState.scrollToItem(0)
+    }
+
+    // Scroll-up pagination: the list is reversed (index 0 = newest at
+    // the bottom), so "near the top" is the last visible index coming
+    // close to the end. The ViewModel guards against duplicate loads
+    // and stops when no older page is left.
+    LaunchedEffect(listState, searchQuery) {
+        if (searchQuery.isNotBlank()) return@LaunchedEffect
+        snapshotFlow {
+            val info = listState.layoutInfo
+            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+            lastVisible >= info.totalItemsCount - 3 && info.totalItemsCount > 0
+        }.collect { nearTop ->
+            if (nearTop) viewModel.loadOlderMessages()
+        }
     }
 
     // Edit mode: prefill the composer with the message being edited.
@@ -773,7 +815,7 @@ fun ChatScreen(
                     } else if (peerOnline) {
                         "Online"
                     } else if (canSeePeerLastSeen && peer?.lastSeen != null) {
-                        "Last seen ${TimeFormat.fmtListTime(peer!!.lastSeen)}"
+                        "Last seen ${TimeFormat.fmtListTime(peer?.lastSeen)}"
                     } else {
                         "Offline"
                     },
@@ -991,6 +1033,16 @@ fun ChatScreen(
             item(key = "e2e-notice") {
                 EncryptionNotice()
             }
+            if (loadingOlder) {
+                item(key = "loading-older") {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(20.dp))
+                    }
+                }
+            }
         }
 
         if (error != null) {
@@ -1029,7 +1081,7 @@ fun ChatScreen(
         }
 
         // Reply preview.
-        if (replyTo != null) {
+        replyTo?.let { reply ->
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1039,13 +1091,13 @@ fun ChatScreen(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        "Replying to ${if (replyTo!!.senderId == myId) "yourself" else peer?.fullName ?: "them"}",
+                        "Replying to ${if (reply.senderId == myId) "yourself" else peer?.fullName ?: "them"}",
                         style = MaterialTheme.typography.bodySmall,
                         fontWeight = FontWeight.Bold,
                         color = colors.text
                     )
                     Text(
-                        replyPreview(replyTo!!),
+                        replyPreview(reply),
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.muted,
                         maxLines = 1,
@@ -1354,6 +1406,8 @@ fun ChatScreen(
                         scope.launch {
                             val ok = try {
                                 chatRepo.setChatMuted(conversationId, next)
+                            } catch (e: CancellationException) {
+                                throw e
                             } catch (_: Exception) {
                                 false
                             }
@@ -1389,7 +1443,9 @@ fun ChatScreen(
                     onBlockToggle = {
                         if (peerBlocked) {
                             scope.launch {
-                                try { privacyRepo.unblockUser(p.id) } catch (_: Exception) { }
+                                try { privacyRepo.unblockUser(p.id) } catch (e: CancellationException) {
+                                    throw e
+                                } catch (_: Exception) { }
                                 peerBlocked = false
                                 Toast.makeText(context, "$peerName unblocked.", Toast.LENGTH_SHORT).show()
                             }
@@ -1408,6 +1464,8 @@ fun ChatScreen(
                         scope.launch {
                             val ok = try {
                                 chatRepo.setChatPinned(conversationId, next)
+                            } catch (e: CancellationException) {
+                                throw e
                             } catch (_: Exception) {
                                 false
                             }
@@ -1424,6 +1482,8 @@ fun ChatScreen(
                         scope.launch {
                             val ok = try {
                                 chatRepo.setChatArchived(conversationId, next)
+                            } catch (e: CancellationException) {
+                                throw e
                             } catch (_: Exception) {
                                 false
                             }
@@ -1476,6 +1536,8 @@ fun ChatScreen(
                                         }
                                     )
                                     Toast.makeText(context, "Thanks, your report was sent.", Toast.LENGTH_SHORT).show()
+                                } catch (e: CancellationException) {
+                                    throw e
                                 } catch (_: Exception) {
                                     Toast.makeText(context, "Could not send report. Try again.", Toast.LENGTH_SHORT).show()
                                 }
@@ -1535,6 +1597,8 @@ fun ChatScreen(
                                 scope.launch {
                                     val cid = try {
                                         chatRepo.getOrCreateConversation(openProfile.id)
+                                    } catch (e: CancellationException) {
+                                        throw e
                                     } catch (_: Exception) {
                                         null
                                     }
@@ -1551,25 +1615,33 @@ fun ChatScreen(
                         onVideoCall = { requestProfileCall(openProfile, "video") },
                         onAddFriend = {
                             scope.launch {
-                                try { friendsRepo.sendFriendRequest(openProfile.id) } catch (_: Exception) { }
+                                try { friendsRepo.sendFriendRequest(openProfile.id) } catch (e: CancellationException) {
+                                    throw e
+                                } catch (_: Exception) { }
                                 loadPublicProfileState(openProfile)
                             }
                         },
                         onCancelRequest = {
                             scope.launch {
-                                try { friendsRepo.cancelFriendRequest(openProfile.id) } catch (_: Exception) { }
+                                try { friendsRepo.cancelFriendRequest(openProfile.id) } catch (e: CancellationException) {
+                                    throw e
+                                } catch (_: Exception) { }
                                 loadPublicProfileState(openProfile)
                             }
                         },
                         onAccept = {
                             scope.launch {
-                                try { friendsRepo.respondFriendRequest(openProfile.id, true) } catch (_: Exception) { }
+                                try { friendsRepo.respondFriendRequest(openProfile.id, true) } catch (e: CancellationException) {
+                                    throw e
+                                } catch (_: Exception) { }
                                 loadPublicProfileState(openProfile)
                             }
                         },
                         onDecline = {
                             scope.launch {
-                                try { friendsRepo.respondFriendRequest(openProfile.id, false) } catch (_: Exception) { }
+                                try { friendsRepo.respondFriendRequest(openProfile.id, false) } catch (e: CancellationException) {
+                                    throw e
+                                } catch (_: Exception) { }
                                 loadPublicProfileState(openProfile)
                             }
                         },
@@ -1580,7 +1652,9 @@ fun ChatScreen(
                         onBlockToggle = {
                             if (peerBlocked) {
                                 scope.launch {
-                                    try { privacyRepo.unblockUser(openProfile.id) } catch (_: Exception) { }
+                                    try { privacyRepo.unblockUser(openProfile.id) } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (_: Exception) { }
                                     peerBlocked = false
                                     Toast.makeText(context, "$peerName unblocked.", Toast.LENGTH_SHORT).show()
                                 }
@@ -1594,6 +1668,8 @@ fun ChatScreen(
                             scope.launch {
                                 val ok = try {
                                     chatRepo.setChatMuted(conversationId, next)
+                                } catch (e: CancellationException) {
+                                    throw e
                                 } catch (_: Exception) {
                                     false
                                 }
@@ -1661,7 +1737,9 @@ fun ChatScreen(
                     val id = target?.id ?: return@TextButton
                     val name = target.fullName.ifBlank { target.username }
                     scope.launch {
-                        try { privacyRepo.blockUser(id) } catch (_: Exception) { }
+                        try { privacyRepo.blockUser(id) } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) { }
                         peerBlocked = true
                         Toast.makeText(context, "$name blocked.", Toast.LENGTH_SHORT).show()
                     }

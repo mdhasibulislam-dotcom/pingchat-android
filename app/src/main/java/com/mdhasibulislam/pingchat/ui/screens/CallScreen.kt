@@ -35,7 +35,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -61,6 +61,7 @@ import com.mdhasibulislam.pingchat.ui.theme.pingChatColors
 import com.mdhasibulislam.pingchat.ui.viewmodel.CallViewModel
 import org.webrtc.SurfaceViewRenderer
 import org.webrtc.VideoTrack
+import kotlinx.coroutines.CancellationException
 
 /** "mm:ss" call timer. */
 private fun formatCallDuration(seconds: Int): String =
@@ -164,8 +165,8 @@ fun IncomingCallDialog(incoming: IncomingCall, viewModel: CallViewModel) {
 /** Full-screen in-call UI, rendered above everything from MainScreen. */
 @Composable
 fun ActiveCallScreen(session: CallSession, viewModel: CallViewModel) {
-    val localTrack by viewModel.localVideoTrack.collectAsState()
-    val remoteTrack by viewModel.remoteVideoTrack.collectAsState()
+    val localTrack by viewModel.localVideoTrack.collectAsStateWithLifecycle()
+    val remoteTrack by viewModel.remoteVideoTrack.collectAsStateWithLifecycle()
     val isVideo = session.kind == "video"
     val peerName = session.peer.fullName.ifBlank { session.peer.username }.ifBlank { "Unknown" }
 
@@ -352,6 +353,8 @@ private fun VideoRenderer(track: VideoTrack?, mirror: Boolean, modifier: Modifie
                         try {
                             it.addSink(this)
                             attachedTrack.value = it
+                        } catch (e: CancellationException) {
+                            throw e
                         } catch (e: Exception) {
                         }
                     }
@@ -363,6 +366,8 @@ private fun VideoRenderer(track: VideoTrack?, mirror: Boolean, modifier: Modifie
                 attachedTrack.value?.let {
                     try {
                         it.removeSink(view)
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
                     }
                 }
@@ -370,6 +375,8 @@ private fun VideoRenderer(track: VideoTrack?, mirror: Boolean, modifier: Modifie
                     try {
                         track.addSink(view)
                         attachedTrack.value = track
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
                     }
                 } else {
@@ -382,6 +389,8 @@ private fun VideoRenderer(track: VideoTrack?, mirror: Boolean, modifier: Modifie
             attachedTrack.value?.let {
                 try {
                     it.removeSink(view)
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                 }
             }

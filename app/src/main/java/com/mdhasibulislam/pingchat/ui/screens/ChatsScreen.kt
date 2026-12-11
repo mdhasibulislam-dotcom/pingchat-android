@@ -44,7 +44,7 @@ import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -102,20 +102,20 @@ fun ChatsScreen(
     onOpenOwnProfile: () -> Unit = {},
     ownProfile: Profile? = null
 ) {
-    val items by viewModel.items.collectAsState()
-    val archivedItems by viewModel.archivedItems.collectAsState()
-    val loading by viewModel.loading.collectAsState()
-    val error by viewModel.error.collectAsState()
-    val onlineIds by SessionManager.onlineIds.collectAsState()
+    val items by viewModel.items.collectAsStateWithLifecycle()
+    val archivedItems by viewModel.archivedItems.collectAsStateWithLifecycle()
+    val loading by viewModel.loading.collectAsStateWithLifecycle()
+    val error by viewModel.error.collectAsStateWithLifecycle()
+    val onlineIds by SessionManager.onlineIds.collectAsStateWithLifecycle()
     // v3.2.4 (bug 4): the per-peer presence-visibility cache — peer id
     // -> whether *I* may see their online state under THEIR "Last Seen
     // & Online" setting. Uncached peers read as visible until the
     // check lands (the v3.0.2 behaviour). Collected as state so the
     // list recomposes when a check result arrives.
-    val presenceVisibility by SessionManager.presenceVisibility.collectAsState()
-    val myId = SessionManager.user.collectAsState().value?.uid
+    val presenceVisibility by SessionManager.presenceVisibility.collectAsStateWithLifecycle()
+    val myId = SessionManager.user.collectAsStateWithLifecycle().value?.uid
     // Own avatar: explicit param first, session profile as fallback.
-    val sessionProfile by SessionManager.profile.collectAsState()
+    val sessionProfile by SessionManager.profile.collectAsStateWithLifecycle()
     val avatarProfile = ownProfile ?: sessionProfile
     val colors = pingChatColors
     var query by remember { mutableStateOf("") }
