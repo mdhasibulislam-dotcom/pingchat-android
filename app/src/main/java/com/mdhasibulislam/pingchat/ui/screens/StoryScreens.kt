@@ -54,7 +54,7 @@ import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -96,6 +96,7 @@ import com.mdhasibulislam.pingchat.ui.components.VerifiedBadge
 import com.mdhasibulislam.pingchat.ui.theme.Emerald
 import com.mdhasibulislam.pingchat.ui.theme.pingChatColors
 import java.time.Duration
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -132,6 +133,8 @@ class StoryViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             try {
                 repo.storiesFlow().collect { _groups.value = it }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 // live refresh is best-effort; the strip still loads once
             }
@@ -143,6 +146,8 @@ class StoryViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 _groups.value = repo.loadStoryGroups()
                 _error.value = null
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 // strip stays empty rather than breaking the Chats tab
             }
@@ -294,10 +299,10 @@ private fun storyAge(iso: String?): String {
 @Composable
 fun StoryStrip() {
     val viewModel: StoryViewModel = viewModel()
-    val groups by viewModel.groups.collectAsState()
-    val uploading by viewModel.uploading.collectAsState()
-    val error by viewModel.error.collectAsState()
-    val myProfile by SessionManager.profile.collectAsState()
+    val groups by viewModel.groups.collectAsStateWithLifecycle()
+    val uploading by viewModel.uploading.collectAsStateWithLifecycle()
+    val error by viewModel.error.collectAsStateWithLifecycle()
+    val myProfile by SessionManager.profile.collectAsStateWithLifecycle()
     val colors = pingChatColors
     val context = LocalContext.current
 
@@ -316,6 +321,8 @@ fun StoryStrip() {
         val mime = context.contentResolver.getType(uri) ?: return@rememberLauncherForActivityResult
         val bytes = try {
             context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             null
         } ?: return@rememberLauncherForActivityResult
@@ -568,7 +575,7 @@ private fun MyStoryTile(
     uploading: Boolean,
     onClick: () -> Unit
 ) {
-    val myProfile by SessionManager.profile.collectAsState()
+    val myProfile by SessionManager.profile.collectAsStateWithLifecycle()
     val colors = pingChatColors
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -695,11 +702,11 @@ private fun StoryViewer(
     var replyText by remember { mutableStateOf("") }
     val context = LocalContext.current
 
-    val viewCount by viewModel.viewCount.collectAsState()
-    val myReaction by viewModel.myReaction.collectAsState()
-    val replySending by viewModel.replySending.collectAsState()
-    val viewersData by viewModel.viewersData.collectAsState()
-    val viewersLoading by viewModel.viewersLoading.collectAsState()
+    val viewCount by viewModel.viewCount.collectAsStateWithLifecycle()
+    val myReaction by viewModel.myReaction.collectAsStateWithLifecycle()
+    val replySending by viewModel.replySending.collectAsStateWithLifecycle()
+    val viewersData by viewModel.viewersData.collectAsStateWithLifecycle()
+    val viewersLoading by viewModel.viewersLoading.collectAsStateWithLifecycle()
 
     fun advance() {
         if (index + 1 < stories.size) index += 1 else onClose()
@@ -716,6 +723,8 @@ private fun StoryViewer(
         }
         try {
             context.startActivity(Intent.createChooser(intent, "Share story"))
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Toast.makeText(context, "Could not share this story.", Toast.LENGTH_SHORT).show()
         }

@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.sp
 import com.mdhasibulislam.pingchat.data.AuthRepository
 import com.mdhasibulislam.pingchat.ui.theme.Emerald
 import com.mdhasibulislam.pingchat.ui.theme.pingChatColors
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -144,6 +145,8 @@ fun SetNewPasswordScreen(onDone: () -> Unit) {
                         try {
                             authRepo.updatePassword(password)
                             success = true
+                        } catch (e: CancellationException) {
+                            throw e
                         } catch (e: Exception) {
                             error = AuthRepository.friendlyError(e)
                         } finally {

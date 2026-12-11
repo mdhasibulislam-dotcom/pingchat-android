@@ -60,6 +60,7 @@ import com.mdhasibulislam.pingchat.data.AuthRepository
 import com.mdhasibulislam.pingchat.ui.theme.Emerald
 import com.mdhasibulislam.pingchat.ui.theme.EmeraldSoft
 import com.mdhasibulislam.pingchat.ui.theme.pingChatColors
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 /** Render [text] as a black-on-white QR bitmap (ZXing core, free).
@@ -78,6 +79,8 @@ private fun qrBitmap(text: String, size: Int = 512): Bitmap? {
             }
         }
         bitmap
+    } catch (e: CancellationException) {
+        throw e
     } catch (_: Exception) {
         null
     }
@@ -125,6 +128,8 @@ fun TwoFactorScreen(onBack: () -> Unit) {
             error = null
             try {
                 enabledFactor = authRepo.listVerifiedMfaFactors().firstOrNull()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 error = "Could not check your two-factor status. Check your connection and try again."
             } finally {
@@ -243,6 +248,8 @@ fun TwoFactorScreen(onBack: () -> Unit) {
                                         code = ""
                                         info = "Two-factor authentication is off."
                                         refresh()
+                                    } catch (e: CancellationException) {
+                                        throw e
                                     } catch (e: Exception) {
                                         error = AuthRepository.friendlyError(e)
                                     } finally {
@@ -362,6 +369,8 @@ fun TwoFactorScreen(onBack: () -> Unit) {
                                         code = ""
                                         info = "Two-factor authentication is on."
                                         refresh()
+                                    } catch (e: CancellationException) {
+                                        throw e
                                     } catch (e: Exception) {
                                         error = AuthRepository.friendlyError(e)
                                     } finally {
@@ -414,6 +423,8 @@ fun TwoFactorScreen(onBack: () -> Unit) {
                                 scope.launch {
                                     try {
                                         enrollment = authRepo.enrollTotpFactor()
+                                    } catch (e: CancellationException) {
+                                        throw e
                                     } catch (e: Exception) {
                                         error = AuthRepository.friendlyError(e)
                                     } finally {

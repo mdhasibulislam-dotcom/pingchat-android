@@ -47,7 +47,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -73,6 +73,7 @@ import com.mdhasibulislam.pingchat.ui.theme.pingChatColors
 import com.mdhasibulislam.pingchat.ui.viewmodel.ProfileViewModel
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlinx.coroutines.CancellationException
 
 /**
  * My profile — VIEW ONLY (v3.2.0 mockup style: white cards, rounded 16dp
@@ -88,19 +89,19 @@ fun ProfileScreen(
     onSettingsClick: () -> Unit,
     onEditProfileClick: () -> Unit = {}
 ) {
-    val profile by viewModel.profile.collectAsState()
-    val user by viewModel.user.collectAsState()
-    val uploading by viewModel.uploading.collectAsState()
-    val error by viewModel.error.collectAsState()
-    val info by viewModel.info.collectAsState()
-    val friendsCount by viewModel.friendsCount.collectAsState()
-    val chatsCount by viewModel.chatsCount.collectAsState()
-    val photosSent by viewModel.photosSent.collectAsState()
-    val voiceSent by viewModel.voiceSent.collectAsState()
-    val viewCount by viewModel.viewCount.collectAsState()
-    val recentViewers by viewModel.recentViewers.collectAsState()
-    val uploadingCover by viewModel.uploadingCover.collectAsState()
-    val onlineIds by SessionManager.onlineIds.collectAsState()
+    val profile by viewModel.profile.collectAsStateWithLifecycle()
+    val user by viewModel.user.collectAsStateWithLifecycle()
+    val uploading by viewModel.uploading.collectAsStateWithLifecycle()
+    val error by viewModel.error.collectAsStateWithLifecycle()
+    val info by viewModel.info.collectAsStateWithLifecycle()
+    val friendsCount by viewModel.friendsCount.collectAsStateWithLifecycle()
+    val chatsCount by viewModel.chatsCount.collectAsStateWithLifecycle()
+    val photosSent by viewModel.photosSent.collectAsStateWithLifecycle()
+    val voiceSent by viewModel.voiceSent.collectAsStateWithLifecycle()
+    val viewCount by viewModel.viewCount.collectAsStateWithLifecycle()
+    val recentViewers by viewModel.recentViewers.collectAsStateWithLifecycle()
+    val uploadingCover by viewModel.uploadingCover.collectAsStateWithLifecycle()
+    val onlineIds by SessionManager.onlineIds.collectAsStateWithLifecycle()
     val colors = pingChatColors
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -113,6 +114,8 @@ fun ProfileScreen(
         if (uri == null) return@rememberLauncherForActivityResult
         val bytes = try {
             context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             null
         } ?: return@rememberLauncherForActivityResult
@@ -130,6 +133,8 @@ fun ProfileScreen(
         if (uri == null) return@rememberLauncherForActivityResult
         val bytes = try {
             context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             null
         } ?: return@rememberLauncherForActivityResult
@@ -298,7 +303,7 @@ fun ProfileScreen(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Default.Email, contentDescription = null, tint = colors.muted, modifier = Modifier.size(14.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Signed in as ${user!!.email}", style = MaterialTheme.typography.bodySmall, color = colors.muted)
+                    Text("Signed in as ${user?.email ?: ""}", style = MaterialTheme.typography.bodySmall, color = colors.muted)
                 }
             }
 

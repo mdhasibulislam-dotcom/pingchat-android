@@ -21,6 +21,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.mdhasibulislam.pingchat.BuildConfig
 import com.mdhasibulislam.pingchat.data.AppVersionGate
+import kotlinx.coroutines.CancellationException
 
 /**
  * R1 version gate (v3.2.8): blocking "update required" screen. This IS
@@ -69,6 +70,8 @@ fun UpdateRequiredScreen(gateResult: AppVersionGate.GateResult) {
                     try {
                         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(updateUrl))
                         context.startActivity(intent)
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
                         // Bad URL in the config row — nothing else to do
                         // here; the text below still tells the user how

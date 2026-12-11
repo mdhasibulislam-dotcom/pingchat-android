@@ -50,7 +50,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -105,7 +105,7 @@ fun SettingsScreen(
     // darkTheme / onDarkThemeChange / prefs are kept for signature
     // compatibility (another worker wires the appearance route); this
     // screen no longer shows a theme toggle itself.
-    val profile by viewModel.profile.collectAsState()
+    val profile by viewModel.profile.collectAsStateWithLifecycle()
     val colors = pingChatColors
     var languageDialog by remember { mutableStateOf(false) }
     var helpDialog by remember { mutableStateOf(false) }
@@ -130,8 +130,8 @@ fun SettingsScreen(
                     .padding(16.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (profile != null) {
-                    Avatar(profile = profile!!, size = AvatarSize.MD)
+                profile?.let {
+                    Avatar(profile = it, size = AvatarSize.MD)
                 }
                 Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
@@ -377,8 +377,8 @@ private fun SettingsNavRow(
 @Composable
 fun CallsScreen() {
     val viewModel: CallHistoryViewModel = viewModel()
-    val history by viewModel.history.collectAsState()
-    val loading by viewModel.loading.collectAsState()
+    val history by viewModel.history.collectAsStateWithLifecycle()
+    val loading by viewModel.loading.collectAsStateWithLifecycle()
     val colors = pingChatColors
     var menuItem by remember { mutableStateOf<CallHistoryItem?>(null) }
 
