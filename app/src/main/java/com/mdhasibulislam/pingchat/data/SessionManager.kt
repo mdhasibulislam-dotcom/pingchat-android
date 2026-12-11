@@ -9,6 +9,7 @@ import io.github.jan.supabase.auth.status.SessionStatus
 import io.github.jan.supabase.auth.user.UserInfo
 import io.github.jan.supabase.postgrest.from
 import io.github.jan.supabase.realtime.RealtimeChannel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -90,6 +91,8 @@ object SessionManager {
     suspend fun isPresenceVisible(peerId: String): Boolean {
         val visible = try {
             privacyRepo.canSeeLastSeen(peerId)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             true
         }
@@ -102,6 +105,8 @@ object SessionManager {
         scope.launch {
             try {
                 isPresenceVisible(peerId)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
             }
         }
@@ -123,6 +128,8 @@ object SessionManager {
             for (peerId in uncached) {
                 try {
                     isPresenceVisible(peerId)
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                 }
             }
@@ -175,6 +182,8 @@ object SessionManager {
                             // a synchronous read of the session's AAL.
                             val needsMfa = try {
                                 authRepo.needsMfaChallenge()
+                            } catch (e: CancellationException) {
+                                throw e
                             } catch (e: Exception) {
                                 false
                             }
@@ -198,6 +207,8 @@ object SessionManager {
                         else -> Unit
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 // The client could not start (e.g. no network engine) — stay on
                 // the login screen instead of crashing the app at launch.
@@ -211,6 +222,8 @@ object SessionManager {
         _user.value = SessionUser(user.id, user.email)
         val profile = try {
             authRepo.ensureProfile(user)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             null
         }
@@ -222,6 +235,8 @@ object SessionManager {
         // isLoggedIn to false, which routes back to the login screen.
         val deviceOk = try {
             privacyRepo.registerCurrentDevice(appContext)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             true
         }
@@ -231,6 +246,8 @@ object SessionManager {
             // and flip isLoggedIn to false.
             try {
                 authRepo.signOut()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
             }
             return
@@ -255,6 +272,8 @@ object SessionManager {
         scope.launch {
             val user = try {
                 authRepo.currentUser()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 null
             } ?: return@launch
@@ -291,6 +310,8 @@ object SessionManager {
             }) {
                 filter { eq("id", uid) }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             // presence is best-effort
         }
@@ -318,6 +339,8 @@ object SessionManager {
             }) {
                 filter { eq("id", uid) }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             // push token is best-effort
         }
@@ -340,6 +363,8 @@ object SessionManager {
                 }) {
                     filter { eq("id", uid) }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 // push token is best-effort
             }
@@ -358,12 +383,16 @@ object SessionManager {
                     // arrived while the app was backgrounded).
                     val revoked = try {
                         privacyRepo.isCurrentDeviceRevoked(appContext)
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
                         false
                     }
                     if (revoked) {
                         try {
                             authRepo.signOut()
+                        } catch (e: CancellationException) {
+                            throw e
                         } catch (e: Exception) {
                         }
                         return@launch
@@ -395,6 +424,8 @@ object SessionManager {
         presenceObserver = null
         try {
             ProcessLifecycleOwner.get().lifecycle.removeObserver(observer)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
         }
     }
@@ -405,6 +436,8 @@ object SessionManager {
         scope.launch {
             val channel = try {
                 chatRepo.presenceChannel(user.id)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 return@launch
             }
@@ -426,6 +459,8 @@ object SessionManager {
                     chatRepo.presenceFlow(channel).collect { (joined, left) ->
                         _onlineIds.update { it + joined - left }
                     }
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     // presence is best-effort
                 }
@@ -433,6 +468,8 @@ object SessionManager {
             try {
                 chatRepo.subscribePresence()
                 chatRepo.trackPresence(channel, PresenceState(user.id, name))
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 // offline — presence stays empty
             }
@@ -447,6 +484,8 @@ object SessionManager {
         scope.launch {
             try {
                 chatRepo.dropChannel("online")
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
             }
         }
@@ -458,6 +497,8 @@ object SessionManager {
         scope.launch {
             val channel = try {
                 chatRepo.messagesFeedChannel()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 return@launch
             }
@@ -466,18 +507,24 @@ object SessionManager {
                 launch {
                     try {
                         chatRepo.messagesInsertFlow(channel).collect { _feedTick.tryEmit(Unit) }
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
                     }
                 }
                 launch {
                     try {
                         chatRepo.messagesUpdateFlow(channel).collect { _feedTick.tryEmit(Unit) }
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
                     }
                 }
                 launch {
                     try {
                         chatRepo.messagesDeleteFlow(channel).collect { _feedTick.tryEmit(Unit) }
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
                     }
                 }
@@ -492,6 +539,8 @@ object SessionManager {
         scope.launch {
             try {
                 chatRepo.dropChannel("messages-feed")
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
             }
         }

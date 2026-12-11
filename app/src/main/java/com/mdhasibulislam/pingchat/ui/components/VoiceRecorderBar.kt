@@ -28,7 +28,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.sp
 import com.mdhasibulislam.pingchat.ui.theme.Emerald
 import com.mdhasibulislam.pingchat.ui.theme.pingChatColors
 import java.io.File
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -143,11 +144,15 @@ class VoiceRecorder {
             _isRecording.value = true
             startTicker()
             true
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             // A half-built MediaRecorder holds the mic until released —
             // without this, one failed start breaks every later attempt.
             try {
                 rec?.release()
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
             }
             false
@@ -175,15 +180,21 @@ class VoiceRecorder {
             rec.stop()
             rec.release()
             withContext(Dispatchers.IO) { file?.takeIf { it.exists() }?.readBytes() }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             try {
                 rec.release()
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
             }
             null
         }
         try {
             file?.delete()
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
         }
         _seconds.value = 0
@@ -202,14 +213,20 @@ class VoiceRecorder {
         outputFile = null
         try {
             rec.stop()
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
         }
         try {
             rec.release()
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
         }
         try {
             file?.delete()
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
         }
         _seconds.value = 0
@@ -242,6 +259,8 @@ class VoiceRecorder {
                 val rec = recorder ?: break
                 val level = try {
                     rec.maxAmplitude / 32767f
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (_: Exception) {
                     0f
                 }
@@ -283,10 +302,10 @@ fun VoiceRecorderBar(
     modifier: Modifier = Modifier
 ) {
     val colors = pingChatColors
-    val seconds by recorder.seconds.collectAsState()
-    val amplitudes by recorder.amplitudes.collectAsState()
-    val locked by recorder.locked.collectAsState()
-    val cancelArmed by recorder.cancelArmed.collectAsState()
+    val seconds by recorder.seconds.collectAsStateWithLifecycle()
+    val amplitudes by recorder.amplitudes.collectAsStateWithLifecycle()
+    val locked by recorder.locked.collectAsStateWithLifecycle()
+    val cancelArmed by recorder.cancelArmed.collectAsStateWithLifecycle()
     val minutes = seconds / 60
     val secs = (seconds % 60).toString().padStart(2, '0')
 

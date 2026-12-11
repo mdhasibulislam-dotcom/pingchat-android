@@ -12,6 +12,7 @@ import io.github.jan.supabase.realtime.RealtimeChannel
 import io.github.jan.supabase.serializer.KotlinXSerializer
 import io.github.jan.supabase.storage.Storage
 import java.time.Instant
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -101,6 +102,8 @@ object Supabase {
                 }
                 client.auth.currentSessionOrNull() != null
             } ?: false
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             false
         }
@@ -110,6 +113,8 @@ object Supabase {
     suspend fun fcmToken(): String? {
         return try {
             FirebaseMessaging.getInstance().token.await()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             null
         }
@@ -141,6 +146,8 @@ internal object RealtimeChannels {
         // half-joined channel forever. Clear the flag on timeout too.
         val joined = try {
             withTimeoutOrNull(10_000) { channel.subscribe(block) }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             null
         }
@@ -157,6 +164,8 @@ internal object RealtimeChannels {
         if (channel != null) {
             try {
                 channel.unsubscribe()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
             }
         }

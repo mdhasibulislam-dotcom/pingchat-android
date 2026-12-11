@@ -3,6 +3,7 @@ package com.mdhasibulislam.pingchat.data
 import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
 import android.media.PlaybackParams
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -123,6 +124,8 @@ object VoicePlaybackManager {
                     it.copy(
                         durationMs = try {
                             mp.duration
+                        } catch (e: CancellationException) {
+                            throw e
                         } catch (_: Exception) {
                             0
                         },
@@ -133,6 +136,8 @@ object VoicePlaybackManager {
                 _durations.update { durations ->
                     val seconds = try {
                         mp.duration / 1000
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (_: Exception) {
                         0
                     }
@@ -155,6 +160,8 @@ object VoicePlaybackManager {
             }
             player = mp
             mp.prepareAsync()
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             stopInternal()
             _state.value = PlaybackState(error = "Could not play voice message.")
@@ -165,6 +172,8 @@ object VoicePlaybackManager {
         val mp = player ?: return
         try {
             if (mp.isPlaying) mp.pause()
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
         }
         tickerJob?.cancel()
@@ -176,6 +185,8 @@ object VoicePlaybackManager {
         val mp = player ?: return
         try {
             mp.start()
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             return
         }
@@ -198,6 +209,8 @@ object VoicePlaybackManager {
         val target = positionMs.coerceIn(0, current.durationMs)
         try {
             mp.seekTo(target)
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             return
         }
@@ -257,11 +270,15 @@ object VoicePlaybackManager {
             if (ms != null && ms > 0) {
                 _durations.update { it + (messageId to (ms / 1000).toInt()) }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             // probe failure is silent — duration stays unknown
         } finally {
             try {
                 retriever.release()
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
             }
         }
@@ -270,6 +287,8 @@ object VoicePlaybackManager {
     private fun applySpeed(mp: MediaPlayer, speed: Float) {
         try {
             mp.playbackParams = PlaybackParams().setSpeed(speed)
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             // PlaybackParams can throw in odd states — speed just stays 1x.
         }
@@ -283,6 +302,8 @@ object VoicePlaybackManager {
                 val mp = player ?: break
                 val pos = try {
                     mp.currentPosition
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (_: Exception) {
                     break
                 }
@@ -296,6 +317,8 @@ object VoicePlaybackManager {
         tickerJob = null
         try {
             player?.release()
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
         }
         player = null

@@ -14,6 +14,7 @@ import io.ktor.http.ContentType
 import java.time.Instant
 import java.time.temporal.ChronoUnit
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
@@ -144,6 +145,8 @@ class StoryRepository(private val context: Context? = null) {
                 }
             ) { onConflict = "story_id,viewer_id" }
             true
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             false
         }
@@ -162,6 +165,8 @@ class StoryRepository(private val context: Context? = null) {
                 "pingchat_story_view_count",
                 buildJsonObject { put("p_story_id", storyId) }
             ).decodeAs<Long>().toInt()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             // Migration not run yet, or the RPC is unavailable: the
             // owner path below can still count rows it can read.
@@ -169,6 +174,8 @@ class StoryRepository(private val context: Context? = null) {
                 client.from("pingchat_story_views").select {
                     filter { eq("story_id", storyId) }
                 }.decodeList<StoryViewRow>().size
+            } catch (e: CancellationException) {
+                throw e
             } catch (e2: Exception) {
                 0
             }
@@ -185,6 +192,8 @@ class StoryRepository(private val context: Context? = null) {
                     eq("user_id", me)
                 }
             }.decodeSingleOrNull<StoryReactionRow>()?.emoji
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             null
         }
@@ -222,6 +231,8 @@ class StoryRepository(private val context: Context? = null) {
                 ) { onConflict = "story_id,user_id" }
                 emoji
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             myReaction(storyId)
         }
@@ -245,6 +256,8 @@ class StoryRepository(private val context: Context? = null) {
                 client.from("pingchat_story_reactions").select {
                     filter { eq("story_id", storyId) }
                 }.decodeList<StoryReactionRow>().associate { it.userId to it.emoji }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 emptyMap()
             }
@@ -252,6 +265,8 @@ class StoryRepository(private val context: Context? = null) {
                 client.from("pingchat_profiles_public").select {
                     filter { isIn("id", viewerIds) }
                 }.decodeList<Profile>().associateBy { it.id }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 emptyMap()
             }
@@ -262,6 +277,8 @@ class StoryRepository(private val context: Context? = null) {
                     reactionEmoji = reactions[view.viewerId]
                 )
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             emptyList()
         }
@@ -285,12 +302,16 @@ class StoryRepository(private val context: Context? = null) {
                 client.from("pingchat_profiles_public").select {
                     filter { isIn("id", senderIds) }
                 }.decodeList<Profile>().associateBy { it.id }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 emptyMap()
             }
             messages.map { message ->
                 StoryReplyItem(message = message, sender = profiles[message.senderId])
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             emptyList()
         }
@@ -329,6 +350,8 @@ class StoryRepository(private val context: Context? = null) {
                 storyId = story.id,
                 storyMediaUrl = story.mediaUrl
             )
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             null
         }
@@ -375,6 +398,8 @@ class StoryRepository(private val context: Context? = null) {
                     put("expires_at", expiresAt)
                 }
             ) { select() }.decodeSingleOrNull<Story>()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             null
         }
@@ -389,6 +414,8 @@ class StoryRepository(private val context: Context? = null) {
                 filter { gt("expires_at", Instant.now().toString()) }
                 order("created_at", Order.DESCENDING)
             }.decodeList<Story>().filter { !it.isExpired }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             emptyList()
         }
@@ -409,6 +436,8 @@ class StoryRepository(private val context: Context? = null) {
 
         val friendIds = try {
             FriendsRepository().loadFriends().map { it.id }.toSet()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             emptySet()
         }
@@ -417,6 +446,8 @@ class StoryRepository(private val context: Context? = null) {
             client.from("pingchat_profiles_public").select {
                 filter { isIn("id", userIds) }
             }.decodeList<Profile>().associateBy { it.id }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             emptyMap()
         }
@@ -449,10 +480,14 @@ class StoryRepository(private val context: Context? = null) {
             }
             try {
                 client.storage.from(STORY_BUCKET).delete(story.mediaPath)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 // Row is gone; the file is swept by the expiry cleanup.
             }
             true
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             false
         }
@@ -467,6 +502,8 @@ class StoryRepository(private val context: Context? = null) {
             RealtimeChannels.get("stories-feed") {
                 client.realtime.channel("stories-feed") { isPrivate = true }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             close(e)
             return@callbackFlow
@@ -494,6 +531,8 @@ class StoryRepository(private val context: Context? = null) {
         )
         try {
             RealtimeChannels.ensureSubscribed("stories-feed")
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             // Subscribe failed — the initial load below still runs; the
             // next collection retries the subscribe.

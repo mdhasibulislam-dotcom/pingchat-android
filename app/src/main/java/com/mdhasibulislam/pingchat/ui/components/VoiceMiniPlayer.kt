@@ -22,7 +22,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,7 +55,7 @@ fun VoiceMiniPlayer(
     onClose: () -> Unit = { VoicePlaybackManager.stop() }
 ) {
     val colors = pingChatColors
-    val state by VoicePlaybackManager.state.collectAsState()
+    val state by VoicePlaybackManager.state.collectAsStateWithLifecycle()
     if (state.messageId == null) return
 
     val progress = if (state.durationMs > 0) {
