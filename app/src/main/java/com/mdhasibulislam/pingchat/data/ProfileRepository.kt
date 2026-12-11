@@ -11,6 +11,7 @@ import io.ktor.http.ContentType
 import java.io.ByteArrayOutputStream
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.coroutines.CancellationException
 
 /** My profile: view, edit, photo upload — on Supabase PostgREST + Storage. */
 class ProfileRepository {
@@ -27,6 +28,8 @@ class ProfileRepository {
             client.from("pingchat_profiles_public").select {
                 filter { eq("id", userId) }
             }.decodeSingleOrNull<Profile>()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             null
         }
@@ -47,6 +50,8 @@ class ProfileRepository {
             ) {
                 filter { eq("id", userId) }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             return null
         }
@@ -81,6 +86,8 @@ class ProfileRepository {
             ) {
                 filter { eq("id", userId) }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             return null
         }
@@ -105,6 +112,8 @@ class ProfileRepository {
                 this.contentType = ContentType.parse(uploadContentType)
             }
             client.storage.from("covers").publicUrl(path)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             null
         }
@@ -118,6 +127,8 @@ class ProfileRepository {
             ) {
                 filter { eq("id", userId) }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             return null
         }
@@ -138,6 +149,8 @@ class ProfileRepository {
                 "pingchat_mutual_friends",
                 buildJsonObject { put("p_user_id", otherUserId) }
             ).decodeList<Profile>()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             emptyList()
         }
@@ -154,6 +167,8 @@ class ProfileRepository {
                 "pingchat_record_profile_view",
                 buildJsonObject { put("p_profile_user_id", profileUserId) }
             )
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             // views are best-effort
         }
@@ -166,6 +181,8 @@ class ProfileRepository {
                 "pingchat_profile_view_count",
                 buildJsonObject { put("p_profile_user_id", profileUserId) }
             ).decodeAs<Long>()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             0L
         }
@@ -188,6 +205,8 @@ class ProfileRepository {
                 filter { isIn("id", views.map { it.viewerUserId }) }
             }.decodeList<Profile>().associateBy { it.id }
             views.map { view -> ProfileViewerItem(view, profiles[view.viewerUserId]) }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             emptyList()
         }
@@ -216,6 +235,8 @@ class ProfileRepository {
                 this.contentType = ContentType.parse(uploadContentType)
             }
             client.storage.from("avatars").publicUrl(path)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             null
         }
@@ -232,6 +253,8 @@ class ProfileRepository {
     private fun compressImage(bytes: ByteArray, maxSide: Int): ByteArray? {
         val bitmap = try {
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             null
         } ?: return null
@@ -258,9 +281,13 @@ class ProfileRepository {
             val compressed = out.toByteArray()
             // Never upload something bigger than the original.
             if (compressed.size < bytes.size) compressed else null
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             try {
                 bitmap.recycle()
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
             }
             null
@@ -275,6 +302,8 @@ class ProfileRepository {
             ) {
                 filter { eq("id", userId) }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             return null
         }
@@ -295,6 +324,8 @@ class ProfileRepository {
             ) {
                 filter { eq("id", userId) }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             return null
         }
@@ -315,6 +346,8 @@ internal suspend fun loadOwnProfile(): Profile? {
     val client = Supabase.client
     try {
         client.postgrest.rpc("pingchat_my_profile").decodeSingleOrNull<Profile>()?.let { return it }
+    } catch (e: CancellationException) {
+        throw e
     } catch (e: Exception) {
         // RPC missing or failing — fall through to the public view.
     }
@@ -323,6 +356,8 @@ internal suspend fun loadOwnProfile(): Profile? {
         client.from("pingchat_profiles_public").select {
             filter { eq("id", me) }
         }.decodeSingleOrNull<Profile>()
+    } catch (e: CancellationException) {
+        throw e
     } catch (e: Exception) {
         null
     }

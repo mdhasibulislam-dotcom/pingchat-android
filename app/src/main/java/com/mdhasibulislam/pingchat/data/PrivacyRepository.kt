@@ -14,6 +14,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import kotlinx.coroutines.CancellationException
 
 /** Who may see / contact me: Everybody, Friends only, or Nobody. */
 enum class Visibility(val db: String, val label: String) {
@@ -167,6 +168,8 @@ class PrivacyRepository {
             client.from("pingchat_privacy_settings").select {
                 filter { eq("user_id", me) }
             }.decodeSingleOrNull<PrivacySettings>()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             null
         }
@@ -176,12 +179,16 @@ class PrivacyRepository {
             client.from("pingchat_privacy_settings").insert(defaults) {
                 select()
             }.decodeSingleOrNull<PrivacySettings>() ?: defaults
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             // Race with another sign-in, or the migration is not run yet.
             try {
                 client.from("pingchat_privacy_settings").select {
                     filter { eq("user_id", me) }
                 }.decodeSingleOrNull<PrivacySettings>()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e2: Exception) {
                 null
             } ?: defaults
@@ -254,6 +261,8 @@ class PrivacyRepository {
                 buildJsonObject { put("p_user_id", userId) }
             ).decodeAs<JsonObject?>()
             if (json != null) return visibilityFromJson(json)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             // RPC missing (migration not run yet) — try the direct read.
         }
@@ -270,6 +279,8 @@ class PrivacyRepository {
                 bio = row.bio,
                 add = row.add
             )
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             null
         }
@@ -299,6 +310,8 @@ class PrivacyRepository {
                 buildJsonObject { put("p_user_id", userId) }
             ).decodeAs<String>()
             value == "friends"
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             false
         }
@@ -314,6 +327,8 @@ class PrivacyRepository {
                     eq("blocked_id", userId)
                 }
             }.decodeList<BlockRow>().isNotEmpty()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             false
         }
@@ -405,6 +420,8 @@ class PrivacyRepository {
         if (isBlockedEitherWay(callerId)) return false
         val mine = try {
             loadMySettings()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             return true
         }
@@ -444,6 +461,8 @@ class PrivacyRepository {
             client.from("pingchat_blocks").select {
                 filter { eq("blocker_id", me) }
             }.decodeList<BlockRow>().map { it.blockedId }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             emptyList()
         }
@@ -458,6 +477,8 @@ class PrivacyRepository {
                 filter { isIn("id", ids) }
                 order("full_name", Order.ASCENDING)
             }.decodeList<Profile>()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             emptyList()
         }
@@ -493,6 +514,8 @@ class PrivacyRepository {
                     context.contentResolver,
                     Settings.Secure.ANDROID_ID
                 ) ?: "unknown"
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 "unknown"
             }
@@ -519,6 +542,8 @@ class PrivacyRepository {
                     eq("device_id", id)
                 }
             }.decodeSingleOrNull<DeviceInfo>()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             null
         }
@@ -534,6 +559,8 @@ class PrivacyRepository {
                 )
             ) { onConflict = "user_id,device_id" }
             true
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             true // best-effort: a device row must never block sign-in
         }
@@ -551,6 +578,8 @@ class PrivacyRepository {
                 }
             }.decodeSingleOrNull<DeviceInfo>()
             row?.revoked == true
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             false
         }
@@ -564,6 +593,8 @@ class PrivacyRepository {
                 filter { eq("user_id", me) }
                 order("last_seen", Order.DESCENDING)
             }.decodeList<DeviceInfo>()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             emptyList()
         }
@@ -606,6 +637,8 @@ class PrivacyRepository {
                 filter { eq("id", conversationId) }
             }.decodeSingleOrNull<JsonObject>()
             AutoDeleteTimer.fromDb(row?.get("auto_delete")?.jsonPrimitive?.contentOrNull)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             AutoDeleteTimer.OFF
         }

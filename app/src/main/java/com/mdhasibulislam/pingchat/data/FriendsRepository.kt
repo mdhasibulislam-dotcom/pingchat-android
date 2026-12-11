@@ -8,6 +8,7 @@ import io.github.jan.supabase.realtime.PostgresAction
 import io.github.jan.supabase.realtime.channel
 import io.github.jan.supabase.realtime.postgresChangeFlow
 import io.github.jan.supabase.realtime.realtime
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
@@ -39,16 +40,37 @@ class FriendsRepository {
     suspend fun canMessageUser(userId: String): Boolean =
         try {
             privacyRepo.canMessageUser(userId)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             true
         }
 
-    /** All users, for the People directory (avatar + name + username). */
+    /** All users, for the People directory (avatar + name + username).
+     *  Fetched in pages: a single select silently truncates at
+     *  PostgREST's row cap once the directory grows past it, so page
+     *  with range() until a short page comes back. The page cap is a
+     *  runaway guard, far above any realistic directory size here. */
     suspend fun loadAllUsers(): List<Profile> {
         return try {
-            client.from("pingchat_profiles_public").select {
-                order("full_name", Order.ASCENDING)
-            }.decodeList<Profile>()
+            val pageSize = 500L
+            val all = mutableListOf<Profile>()
+            var offset = 0L
+            while (all.size < 10_000) {
+                val page = client.from("pingchat_profiles_public").select {
+                    order("full_name", Order.ASCENDING)
+                    range(offset, offset + pageSize - 1)
+                }.decodeList<Profile>()
+                if (page.isEmpty()) break
+                all += page
+                if (page.size < pageSize) break
+                offset += pageSize
+            }
+            // Same full_name order the single query gave; distinctBy
+            // guards against a row shifting across a page boundary.
+            all.distinctBy { it.id }.sortedBy { it.fullName.lowercase() }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             emptyList()
         }
@@ -62,6 +84,8 @@ class FriendsRepository {
                 buildJsonObject { put("p_user_id", userId) }
             ).decodeAs<String>()
             FriendState.fromRpc(value)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             FriendState.NONE
         }
@@ -113,6 +137,8 @@ class FriendsRepository {
                     eq("status", "pending")
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             throw e
         }
@@ -151,6 +177,8 @@ class FriendsRepository {
             // hidden — blocking someone must silence them everywhere.
             val blockedIds = try {
                 privacyRepo.loadBlockedUserIds().toSet()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 emptySet()
             }
@@ -163,6 +191,8 @@ class FriendsRepository {
                 val profile = profiles[row.requesterId] ?: return@mapNotNull null
                 row to profile
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             emptyList()
         }
@@ -190,6 +220,8 @@ class FriendsRepository {
                 filter { isIn("id", ids) }
                 order("full_name", Order.ASCENDING)
             }.decodeList<Profile>()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             emptyList()
         }
@@ -207,6 +239,8 @@ class FriendsRepository {
             }.also {
                 RealtimeChannels.ensureSubscribed("friendships-feed")
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             close(e)
             return@callbackFlow

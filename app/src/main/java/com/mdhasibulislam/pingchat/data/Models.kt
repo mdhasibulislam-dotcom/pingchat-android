@@ -299,6 +299,27 @@ enum class FriendState {
 enum class TickState { SENT, DELIVERED, SEEN }
 
 /**
+ * Pure tick logic (unit-tested): SEEN once the peer's last-read
+ * watermark reaches the message, else DELIVERED when the peer is
+ * online or the message is in the delivered set, else SENT.
+ * Unparseable timestamps never count as seen.
+ */
+fun tickStateFor(
+    messageCreatedAt: String?,
+    peerLastReadAt: String?,
+    peerOnline: Boolean,
+    delivered: Boolean
+): TickState {
+    val peerReadAt = TimeFormat.parse(peerLastReadAt)
+    val sentAt = TimeFormat.parse(messageCreatedAt)
+    if (peerReadAt != null && sentAt != null && !peerReadAt.isBefore(sentAt)) {
+        return TickState.SEEN
+    }
+    if (peerOnline || delivered) return TickState.DELIVERED
+    return TickState.SENT
+}
+
+/**
  * Text a bubble or chat-list preview should show for a message — never
  * blank. A text-kind row with an empty body (e.g. a voice message migrated
  * from the old v1 app, whose kind stayed 'text') used to render as a tiny
