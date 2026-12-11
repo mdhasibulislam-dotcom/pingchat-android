@@ -3,6 +3,7 @@ package com.mdhasibulislam.pingchat.ui.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mdhasibulislam.pingchat.data.AuthRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -78,6 +79,8 @@ class AuthViewModel : ViewModel() {
                 // A username (no "@") is resolved to its email first;
                 // an email signs in directly. No phone-number login.
                 repo.signInWithUsernameOrEmail(id, password)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _state.update { it.copy(loading = false, error = AuthRepository.friendlyError(e)) }
                 return@launch
@@ -102,6 +105,8 @@ class AuthViewModel : ViewModel() {
         viewModelScope.launch {
             val free = try {
                 repo.isUsernameAvailable(v)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 null
             }
@@ -130,6 +135,8 @@ class AuthViewModel : ViewModel() {
         val uname = username.trim().lowercase()
         val dobDate = try {
             dob?.let { java.time.LocalDate.parse(it) }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             null
         }
@@ -150,6 +157,8 @@ class AuthViewModel : ViewModel() {
                 // (the RPC works before sign-in), so a taken name never
                 // creates a stray account.
                 repo.signUp(name.trim(), uname, email.trim(), password, dob)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _state.update { it.copy(loading = false, error = AuthRepository.friendlyError(e)) }
                 return@launch
@@ -185,6 +194,8 @@ class AuthViewModel : ViewModel() {
             _state.update { it.copy(error = null, info = null) }
             try {
                 repo.resendConfirmationEmail(email.trim())
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _state.update { it.copy(error = AuthRepository.friendlyError(e)) }
                 return@launch
@@ -202,6 +213,8 @@ class AuthViewModel : ViewModel() {
             _state.update { it.copy(loading = true, error = null, info = null) }
             try {
                 repo.resetPassword(email.trim())
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _state.update { it.copy(loading = false, error = AuthRepository.friendlyError(e)) }
                 return@launch
@@ -221,6 +234,8 @@ class AuthViewModel : ViewModel() {
             _state.update { it.copy(googleLoading = true, error = null) }
             try {
                 repo.signInWithGoogle(idToken)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _state.update { it.copy(googleLoading = false, error = AuthRepository.friendlyError(e)) }
                 return@launch

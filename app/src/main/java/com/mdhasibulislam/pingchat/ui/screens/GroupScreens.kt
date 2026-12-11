@@ -63,6 +63,7 @@ import com.mdhasibulislam.pingchat.ui.theme.Emerald
 import com.mdhasibulislam.pingchat.ui.theme.colorFor
 import com.mdhasibulislam.pingchat.ui.theme.initials
 import com.mdhasibulislam.pingchat.ui.theme.pingChatColors
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 /**
@@ -105,6 +106,8 @@ fun CreateGroupScreen(
         if (uri == null) return@rememberLauncherForActivityResult
         val bytes = try {
             context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             null
         } ?: return@rememberLauncherForActivityResult
@@ -116,6 +119,8 @@ fun CreateGroupScreen(
     LaunchedEffect(Unit) {
         friends = try {
             friendsRepo.loadFriends()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             error = "Could not load your friends. Try again."
             emptyList()
@@ -131,6 +136,8 @@ fun CreateGroupScreen(
             try {
                 val id = groupRepo.createGroup(trimmed, selected.toList(), photoBytes, photoMime)
                 onGroupCreated(id)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 error = e.message?.takeIf { it.isNotBlank() }
                     ?: "Could not create the group. Try again."
@@ -301,6 +308,8 @@ fun GroupSettingsScreen(
         if (uri == null) return@rememberLauncherForActivityResult
         val bytes = try {
             context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             null
         } ?: return@rememberLauncherForActivityResult
@@ -310,6 +319,8 @@ fun GroupSettingsScreen(
             try {
                 groupRepo.updateGroup(conversationId, photoBytes = bytes, photoMime = mime)
                 info = groupRepo.loadGroupInfo(conversationId)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 error = "Could not change the group photo. Try again."
             }
@@ -323,6 +334,8 @@ fun GroupSettingsScreen(
             info = groupRepo.loadGroupInfo(conversationId)
             addable = try {
                 groupRepo.loadFriendsNotInGroup(conversationId)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 emptyList()
             }
@@ -440,6 +453,8 @@ fun GroupSettingsScreen(
                             try {
                                 groupRepo.updateGroup(conversationId, name = trimmed)
                                 info = groupRepo.loadGroupInfo(conversationId)
+                            } catch (e: CancellationException) {
+                                throw e
                             } catch (e: Exception) {
                                 error = "Could not rename the group. Try again."
                             }
@@ -493,6 +508,8 @@ fun GroupSettingsScreen(
                                         try {
                                             groupRepo.addMember(conversationId, friend.id)
                                             reload()
+                                        } catch (e: CancellationException) {
+                                            throw e
                                         } catch (e: Exception) {
                                             error = "Could not add ${friend.fullName.ifBlank { friend.username }}. Try again."
                                         }
@@ -557,6 +574,8 @@ fun GroupSettingsScreen(
                                     try {
                                         groupRepo.makeAdmin(conversationId, profile.id)
                                         reload()
+                                    } catch (e: CancellationException) {
+                                        throw e
                                     } catch (e: Exception) {
                                         error = "Could not make ${profile.username} an admin. Try again."
                                     }
@@ -600,6 +619,8 @@ fun GroupSettingsScreen(
                         try {
                             groupRepo.leaveGroup(conversationId)
                             onLeaveGroup()
+                        } catch (e: CancellationException) {
+                            throw e
                         } catch (e: Exception) {
                             error = "Could not leave the group. Try again."
                         }
@@ -625,6 +646,8 @@ fun GroupSettingsScreen(
                         try {
                             groupRepo.removeMember(conversationId, toRemove.id)
                             reload()
+                        } catch (e: CancellationException) {
+                            throw e
                         } catch (e: Exception) {
                             error = "Could not remove this member. Try again."
                         }

@@ -20,7 +20,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -73,6 +73,7 @@ import com.mdhasibulislam.pingchat.ui.viewmodel.AuthViewModel
 import com.mdhasibulislam.pingchat.ui.viewmodel.CallViewModel
 import com.mdhasibulislam.pingchat.ui.viewmodel.ProfileViewModel
 import java.net.URLDecoder
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -141,6 +142,8 @@ class MainActivity : ComponentActivity() {
                 }
                 // type=signup (or email): the imported session signs the
                 // user in and SessionManager routes to "main" as usual.
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 AuthViewModel.pendingDeepLinkError.value = AuthRepository.friendlyError(e)
             }
@@ -175,6 +178,8 @@ class MainActivity : ComponentActivity() {
     private fun applyAppSwitcherPrivacy() {
         val hide = try {
             Prefs(applicationContext).hideInAppSwitcher
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             false
         }
@@ -237,10 +242,10 @@ class MainActivity : ComponentActivity() {
         setContent {
             val prefs = remember { Prefs(applicationContext) }
             var darkTheme by remember { mutableStateOf(prefs.darkTheme) }
-            val isLoggedIn by SessionManager.isLoggedIn.collectAsState()
+            val isLoggedIn by SessionManager.isLoggedIn.collectAsStateWithLifecycle()
             // v3.2.0 Two-factor: while this is true the user is signed in
             // but only AAL1 — the code prompt, not the chats.
-            val mfaPending by SessionManager.mfaChallengePending.collectAsState()
+            val mfaPending by SessionManager.mfaChallengePending.collectAsStateWithLifecycle()
             val navController = rememberNavController()
 
             // R1 version gate (v3.2.8): when the server says this build
@@ -260,11 +265,18 @@ class MainActivity : ComponentActivity() {
             }
             // Calls: watch Realtime Broadcast for ringing calls addressed to me
             // when signed in (so incoming calls ring), stop on sign-out.
-            val currentUser by SessionManager.user.collectAsState()
-            LaunchedEffect(isLoggedIn, currentUser?.uid) {
-                if (isLoggedIn == true && currentUser != null) {
-                    CallManager.start(applicationContext, currentUser!!.uid, prefs)
-                } else if (isLoggedIn == false) {
+            // Two-factor: while the MFA challenge is pending the session
+            // is only AAL1, so calls stay off — an incoming call must
+            // not ring (or be answerable) over the code prompt. The
+            // effect re-runs when mfaPending flips, starting the watch
+            // right after verification. (Server-side AAL enforcement
+            // in RLS is a separate, still-open item.)
+            val currentUser by SessionManager.user.collectAsStateWithLifecycle()
+            LaunchedEffect(isLoggedIn, currentUser?.uid, mfaPending) {
+                val uid = currentUser?.uid
+                if (isLoggedIn == true && uid != null && !mfaPending) {
+                    CallManager.start(applicationContext, uid, prefs)
+                } else if (isLoggedIn == false || mfaPending) {
                     CallManager.stop()
                 }
             }
@@ -376,9 +388,9 @@ class MainActivity : ComponentActivity() {
                     // user is inside a chat, and the in-call screen must
                     // cover the tab bar.
                     val callViewModel: CallViewModel = viewModel()
-                    val incomingCall by callViewModel.incoming.collectAsState()
-                    val activeCall by callViewModel.session.collectAsState()
-                    val callError by callViewModel.error.collectAsState()
+                    val incomingCall by callViewModel.incoming.collectAsStateWithLifecycle()
+                    val activeCall by callViewModel.session.collectAsStateWithLifecycle()
+                    val callError by callViewModel.error.collectAsStateWithLifecycle()
                     LaunchedEffect(callError) {
                         if (callError != null) {
                             Toast.makeText(applicationContext, callError, Toast.LENGTH_SHORT).show()
@@ -386,11 +398,12 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     Box(modifier = Modifier.fillMaxSize()) {
-                    if (gateResult?.blocked == true) {
+                    val gate = gateResult
+                    if (gate?.blocked == true) {
                         // R1 version gate: this build is too old — the
                         // update screen is the whole app until the user
                         // updates. No back path, no chats underneath.
-                        UpdateRequiredScreen(gateResult = gateResult!!)
+                        UpdateRequiredScreen(gateResult = gate)
                     } else if (isLoggedIn == null) {
                         // Splash while the saved session loads — the app
                         // never flashes the login screen first.
@@ -412,7 +425,7 @@ class MainActivity : ComponentActivity() {
                         composable("auth") {
                             val authViewModel: AuthViewModel = viewModel()
                             var authScreen by remember { mutableStateOf("login") }
-                            val authState by authViewModel.state.collectAsState()
+                            val authState by authViewModel.state.collectAsStateWithLifecycle()
                             // v3.2.2: registration finished but email
                             // confirmation is required — show the
                             // verification screen with that email.
@@ -420,14 +433,15 @@ class MainActivity : ComponentActivity() {
                                 if (authState.needsConfirmation) authScreen = "verify"
                             }
                             val googleClick = {
-                                if (googleSignInClient == null) {
+                                val googleClient = googleSignInClient
+                                if (googleClient == null) {
                                     authViewModel.googleError(
                                         "Google sign-in is not turned on yet — enable Google " +
                                             "in the Supabase console (see README), " +
                                             "or use email login."
                                     )
                                 } else {
-                                    val intent = googleSignInClient!!.signInIntent
+                                    val intent = googleClient.signInIntent
                                     @Suppress("DEPRECATION")
                                     startActivityForResult(intent, RC_GOOGLE_SIGN_IN)
                                 }
@@ -630,12 +644,18 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     }
-                        // Call overlays above every screen.
-                        if (incomingCall != null) {
-                            IncomingCallDialog(incoming = incomingCall!!, viewModel = callViewModel)
-                        }
-                        if (activeCall != null) {
-                            ActiveCallScreen(session = activeCall!!, viewModel = callViewModel)
+                        // Call overlays above every screen — except
+                        // while the MFA challenge is pending: the code
+                        // prompt must not be covered by a ringing or
+                        // in-call screen (CallManager is stopped then,
+                        // this is the belt-and-braces half).
+                        if (!mfaPending) {
+                            incomingCall?.let {
+                                IncomingCallDialog(incoming = it, viewModel = callViewModel)
+                            }
+                            activeCall?.let {
+                                ActiveCallScreen(session = it, viewModel = callViewModel)
+                            }
                         }
                     }
                 }
@@ -657,6 +677,8 @@ class MainActivity : ComponentActivity() {
                 AuthViewModel.pendingGoogleError.value =
                     "Google did not return an ID token. Try again or use email login."
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             AuthViewModel.pendingGoogleError.value =
                                 "Google sign-in failed: ${e.localizedMessage ?: "unknown error"}"

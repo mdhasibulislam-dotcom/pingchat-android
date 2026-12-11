@@ -17,8 +17,10 @@ import com.mdhasibulislam.pingchat.data.PushSender
 import com.mdhasibulislam.pingchat.data.Reaction
 import com.mdhasibulislam.pingchat.data.SessionManager
 import com.mdhasibulislam.pingchat.data.TickState
+import com.mdhasibulislam.pingchat.data.tickStateFor
 import com.mdhasibulislam.pingchat.data.TimeFormat
 import com.mdhasibulislam.pingchat.data.TypingPayload
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -30,6 +32,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.time.Instant
+
+/** Messages per page: the newest page on open, then one older page
+ *  per scroll-up (ChatRepository.loadMessages / loadOlderMessages). */
+private const val MESSAGE_PAGE_SIZE = 200
 
 /**
  * One open chat: messages, read ticks, typing, reactions, deletes.
@@ -47,6 +53,18 @@ class ChatViewModel(private val conversationId: String) : ViewModel() {
 
     private val _messages = MutableStateFlow<List<ChatMessage>>(emptyList())
     val messages: StateFlow<List<ChatMessage>> = _messages.asStateFlow()
+
+    /** True while an older page may exist above the loaded messages
+     *  (the last page fetched was full). Drives load-older on scroll-up. */
+    private val _hasOlderMessages = MutableStateFlow(false)
+    val hasOlderMessages: StateFlow<Boolean> = _hasOlderMessages.asStateFlow()
+
+    private val _loadingOlder = MutableStateFlow(false)
+    val loadingOlder: StateFlow<Boolean> = _loadingOlder.asStateFlow()
+
+    /** The user has paged older messages in — a refresh of the newest
+     *  page must then keep those older pages instead of dropping them. */
+    private var olderPagesLoaded = false
 
     private val _peer = MutableStateFlow<Profile?>(null)
     val peer: StateFlow<Profile?> = _peer.asStateFlow()
@@ -98,6 +116,8 @@ class ChatViewModel(private val conversationId: String) : ViewModel() {
         viewModelScope.launch {
             try {
                 privacyRepo.setConversationAutoDelete(conversationId, timer)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _autoDeleteTimer.value = previous
                 _error.value = "Could not change the disappearing-messages setting. Try again."
@@ -213,6 +233,8 @@ class ChatViewModel(private val conversationId: String) : ViewModel() {
                 val settings = privacyRepo.loadMySettings()
                 readReceiptsEnabled = settings.readReceipts
                 typingIndicatorEnabled = settings.typingIndicator
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 // permissive defaults — the settings stay on
             } finally {
@@ -264,7 +286,22 @@ class ChatViewModel(private val conversationId: String) : ViewModel() {
     fun loadMessages() {
         viewModelScope.launch {
             try {
-                val list = repo.loadMessages(conversationId)
+                val fresh = repo.loadMessages(conversationId, MESSAGE_PAGE_SIZE)
+                // Refresh replaces the newest page. If the user already
+                // paged older messages in, keep everything older than
+                // the fresh page so a realtime refresh does not throw
+                // the scrolled-up history away.
+                val list = if (olderPagesLoaded && fresh.isNotEmpty()) {
+                    val freshIds = fresh.map { it.id }.toSet()
+                    _messages.value.filter {
+                        it.id !in freshIds && it.createdAt < fresh.first().createdAt
+                    } + fresh
+                } else {
+                    fresh
+                }
+                if (!olderPagesLoaded) {
+                    _hasOlderMessages.value = fresh.size >= MESSAGE_PAGE_SIZE
+                }
                 _messages.value = list
                 val ids = list.map { it.id }
                 _reactions.value = repo.loadReactions(conversationId, ids)
@@ -275,8 +312,43 @@ class ChatViewModel(private val conversationId: String) : ViewModel() {
                 // open-time mark (setVisible) usually runs before the
                 // first load, when no server timestamp is known yet.
                 markReadIfVisible()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _error.value = AuthRepository.friendlyError(e)
+            }
+        }
+    }
+
+    /** Load the next page of older messages (scroll-up). No-op while a
+     *  page is already loading or no older page is expected. */
+    fun loadOlderMessages() {
+        if (_loadingOlder.value || !_hasOlderMessages.value) return
+        val oldest = _messages.value.firstOrNull() ?: return
+        _loadingOlder.value = true
+        viewModelScope.launch {
+            try {
+                val older = repo.loadOlderMessages(
+                    conversationId, oldest.createdAt, MESSAGE_PAGE_SIZE
+                )
+                if (older.isEmpty()) {
+                    _hasOlderMessages.value = false
+                } else {
+                    olderPagesLoaded = true
+                    val knownIds = _messages.value.map { it.id }.toSet()
+                    _messages.value =
+                        older.filter { it.id !in knownIds } + _messages.value
+                    _reactions.value = _reactions.value +
+                        repo.loadReactions(conversationId, older.map { it.id })
+                    _hasOlderMessages.value = older.size >= MESSAGE_PAGE_SIZE
+                    refreshSearchMatches()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Best-effort: keep what is loaded; scrolling up retries.
+            } finally {
+                _loadingOlder.value = false
             }
         }
     }
@@ -299,6 +371,8 @@ class ChatViewModel(private val conversationId: String) : ViewModel() {
             _sending.value = true
             val sent = try {
                 repo.sendMessage(conversationId, body, replyId)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _error.value = "Could not send message. Check your connection and try again."
                 null
@@ -390,6 +464,8 @@ class ChatViewModel(private val conversationId: String) : ViewModel() {
                     }
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             _error.value = "Could not start recording. Check the microphone permission and try again."
         }
@@ -409,9 +485,13 @@ class ChatViewModel(private val conversationId: String) : ViewModel() {
                 rec.stop()
                 rec.release()
                 withContext(Dispatchers.IO) { file?.readBytes() }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 try {
                     rec.release()
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (_: Exception) {
                 }
                 null
@@ -464,6 +544,8 @@ class ChatViewModel(private val conversationId: String) : ViewModel() {
             }
             player = mp
             mp.prepareAsync()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             stopPlayback()
             _error.value = "Could not play voice message."
@@ -486,6 +568,8 @@ class ChatViewModel(private val conversationId: String) : ViewModel() {
         _playingMessageId.value = null
         try {
             player?.release()
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
         }
         player = null
@@ -496,6 +580,8 @@ class ChatViewModel(private val conversationId: String) : ViewModel() {
             try {
                 repo.toggleReaction(conversationId, messageId, emoji)
                 _reactions.value = repo.loadReactions(conversationId, _messages.value.map { it.id })
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _error.value = AuthRepository.friendlyError(e)
             }
@@ -515,6 +601,8 @@ class ChatViewModel(private val conversationId: String) : ViewModel() {
             try {
                 repo.deleteForEveryone(conversationId, messageId)
                 _messages.update { list -> list.filterNot { it.id == messageId } }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _error.value = AuthRepository.friendlyError(e)
             }
@@ -527,6 +615,8 @@ class ChatViewModel(private val conversationId: String) : ViewModel() {
                 repo.clearChat(conversationId)
                 _messages.value = emptyList()
                 _reactions.value = emptyMap()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _error.value = AuthRepository.friendlyError(e)
             }
@@ -576,6 +666,8 @@ class ChatViewModel(private val conversationId: String) : ViewModel() {
         viewModelScope.launch {
             _forwardTargets.value = try {
                 repo.loadConversations().filter { it.conversation.id != conversationId }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 emptyList()
             }
@@ -686,17 +778,13 @@ class ChatViewModel(private val conversationId: String) : ViewModel() {
     }
 
     /** Tick state for one of MY messages — same 3 states as the web app. */
-    fun tickState(message: ChatMessage, peerOnline: Boolean, deliveredIds: Set<String>): TickState {
-        val peerRead = _peerLastReadAt.value
-        val seen = peerRead != null &&
-            com.mdhasibulislam.pingchat.data.TimeFormat.parse(peerRead) != null &&
-            com.mdhasibulislam.pingchat.data.TimeFormat.parse(message.createdAt) != null &&
-            !com.mdhasibulislam.pingchat.data.TimeFormat.parse(peerRead)!!
-                .isBefore(com.mdhasibulislam.pingchat.data.TimeFormat.parse(message.createdAt)!!)
-        if (seen) return TickState.SEEN
-        if (peerOnline || deliveredIds.contains(message.id)) return TickState.DELIVERED
-        return TickState.SENT
-    }
+    fun tickState(message: ChatMessage, peerOnline: Boolean, deliveredIds: Set<String>): TickState =
+        tickStateFor(
+            messageCreatedAt = message.createdAt,
+            peerLastReadAt = _peerLastReadAt.value,
+            peerOnline = peerOnline,
+            delivered = deliveredIds.contains(message.id)
+        )
 
     // ---------- typing (leading-edge send + throttled 2.5s, like the web app) ----------
 
@@ -793,6 +881,8 @@ class ChatViewModel(private val conversationId: String) : ViewModel() {
                 repo.peerReadFlow(conversationId).collect { lastRead ->
                     _peerLastReadAt.value = lastRead
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 // read markers are best-effort
             }
@@ -812,6 +902,8 @@ class ChatViewModel(private val conversationId: String) : ViewModel() {
                         _typingPeer.value = false
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 // typing is best-effort
             }
@@ -823,6 +915,8 @@ class ChatViewModel(private val conversationId: String) : ViewModel() {
                     typingHideJob?.cancel()
                     _typingPeer.value = false
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 // typing is best-effort
             }
@@ -833,6 +927,8 @@ class ChatViewModel(private val conversationId: String) : ViewModel() {
         recordingJob?.cancel()
         try {
             recorder?.release()
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
         }
         recorder = null

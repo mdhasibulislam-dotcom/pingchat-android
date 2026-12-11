@@ -50,7 +50,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -85,6 +85,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -288,7 +289,7 @@ fun LoginScreen(
     onRegisterClick: () -> Unit,
     onForgotClick: () -> Unit
 ) {
-    val state by viewModel.state.collectAsState()
+    val state by viewModel.state.collectAsStateWithLifecycle()
     var login by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     val colors = pingChatColors
@@ -436,7 +437,7 @@ fun RegisterScreen(
     viewModel: AuthViewModel,
     onLoginClick: () -> Unit
 ) {
-    val state by viewModel.state.collectAsState()
+    val state by viewModel.state.collectAsStateWithLifecycle()
     var name by remember { mutableStateOf("") }
     var username by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
@@ -449,6 +450,8 @@ fun RegisterScreen(
     val dobDisplay = dobIso?.let {
         try {
             LocalDate.parse(it).format(DateTimeFormatter.ofPattern("dd/MM/yyyy"))
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             it
         }
@@ -668,7 +671,7 @@ fun VerifyEmailScreen(
     email: String,
     onBackToLogin: () -> Unit
 ) {
-    val state by viewModel.state.collectAsState()
+    val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val colors = pingChatColors
     // The confirmation email was just sent, so the 60s cooldown starts
@@ -799,7 +802,7 @@ fun VerifyEmailScreen(
 
 @Composable
 fun ForgotPasswordScreen(viewModel: AuthViewModel, onBackToLogin: () -> Unit) {
-    val state by viewModel.state.collectAsState()
+    val state by viewModel.state.collectAsStateWithLifecycle()
     var email by remember { mutableStateOf("") }
     AuthShell(title = "Reset password", subtitle = "We will email you a reset link") {
         AuthMessage(state)
@@ -912,6 +915,8 @@ fun MfaChallengeScreen() {
                         // Session is AAL2 now — continue the sign-in
                         // that was held back (profile, presence, feed).
                         SessionManager.onMfaVerified()
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
                         error = AuthRepository.friendlyError(e)
                     } finally {
@@ -947,6 +952,8 @@ fun MfaChallengeScreen() {
                 scope.launch {
                     try {
                         authRepo.signOut()
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
                         // sign-out never blocks leaving this screen
                     }

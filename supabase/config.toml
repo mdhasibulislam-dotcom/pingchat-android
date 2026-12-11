@@ -1,0 +1,14 @@
+# Supabase project configuration (checked into git on purpose).
+#
+# send-push decodes the caller's JWT payload and trusts its claims
+# (role / sub) because the Supabase gateway verifies the signature
+# first. That only holds while "Verify JWT" stays ON for the
+# function — pinning it here means a CLI redeploy
+# (`supabase functions deploy send-push`) cannot silently turn it
+# off. If the function is ever deployed from the dashboard instead,
+# check that Verify JWT is ON there too; with it OFF, anyone could
+# forge a JWT and send pushes as another user.
+project_id = "tjsalnhtuqqigyhvgpnb"
+
+[functions.send-push]
+verify_jwt = true

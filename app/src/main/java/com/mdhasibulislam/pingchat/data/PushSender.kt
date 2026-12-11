@@ -2,6 +2,7 @@ package com.mdhasibulislam.pingchat.data
 
 import android.util.Log
 import io.github.jan.supabase.auth.auth
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -49,6 +50,8 @@ object PushSender {
             // means no push — the function would 401 anyway.
             var accessToken = try {
                 Supabase.client.auth.currentAccessTokenOrNull()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 null
             } ?: run {
@@ -95,6 +98,8 @@ object PushSender {
                                     return@withContext false
                                 }
                             Log.w(TAG, "send-push: token refreshed after 401, retrying")
+                        } catch (e: CancellationException) {
+                            throw e
                         } catch (e: Exception) {
                             Log.w(TAG, "send-push: session refresh failed: ${e.message}")
                             return@withContext false
@@ -106,6 +111,8 @@ object PushSender {
                     } else {
                         Log.w(TAG, "send-push failed ($code), attempt ${attempt + 1}/$MAX_ATTEMPTS")
                     }
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     lastError = e
                     Log.w(TAG, "send-push error, attempt ${attempt + 1}/$MAX_ATTEMPTS: ${e.message}")

@@ -5,6 +5,7 @@ import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.postgrest.from
 import io.github.jan.supabase.postgrest.postgrest
 import io.github.jan.supabase.postgrest.query.Columns
+import io.github.jan.supabase.postgrest.query.Count
 import io.github.jan.supabase.postgrest.query.Order
 import io.github.jan.supabase.realtime.PostgresAction
 import io.github.jan.supabase.realtime.RealtimeChannel
@@ -20,6 +21,7 @@ import io.ktor.http.ContentType
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
@@ -181,6 +183,8 @@ class ChatRepository {
             // URL (see loadConversations); 1-to-1 rows pass through.
             if (conv.isGroup) conv.copy(groupAvatarUrl = MediaUrls.resolveGroupAvatarUrl(conv.groupAvatarUrl))
             else conv
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             null
         }
@@ -196,6 +200,8 @@ class ChatRepository {
             client.from("pingchat_profiles_public").select {
                 filter { isIn("id", parts.map { it.userId }) }
             }.decodeList<Profile>()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             emptyList()
         }
@@ -212,6 +218,8 @@ class ChatRepository {
                 }
             }.decodeSingleOrNull<ChatMessage>() ?: return null
             MediaUrls.resolveMessage(row)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             null
         }
@@ -240,6 +248,8 @@ class ChatRepository {
                     put("p_body", newBody.trim())
                 }
             ).decodeAs<Boolean>()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             false
         }
@@ -261,6 +271,8 @@ class ChatRepository {
                     put("p_target_conversation_id", targetConversationId)
                 }
             ).decodeAs<String?>()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             null
         }
@@ -276,6 +288,8 @@ class ChatRepository {
                     put("p_pin", pin)
                 }
             ).decodeAs<Boolean>()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             false
         }
@@ -312,6 +326,8 @@ class ChatRepository {
                 }
             }
             true
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             false
         }
@@ -337,14 +353,20 @@ class ChatRepository {
         return try {
             // RLS already hides messages I deleted for myself; the time
             // filter runs in the query (ISO strings compare correctly).
-            val rows = client.from("pingchat_messages").select(Columns.list("id")) {
+            // Head + exact count: the server counts, no message ids are
+            // downloaded just to be counted on the phone.
+            val result = client.from("pingchat_messages").select(Columns.list("id")) {
+                head = true
+                count(Count.EXACT)
                 filter {
                     eq("conversation_id", conversationId)
                     neq("sender_id", me)
                     if (myLastReadAt != null) gt("created_at", myLastReadAt)
                 }
-            }.decodeList<Map<String, String>>()
-            rows.size
+            }
+            result.countOrNull()?.toInt() ?: 0
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             0
         }
@@ -356,12 +378,44 @@ class ChatRepository {
      *  URL and goes stale, so never trust it after loading. */
     suspend fun loadMessages(conversationId: String, limit: Int = 200): List<ChatMessage> {
         return try {
+            // Newest [limit] messages: descending + limit picks the latest
+            // page, then reverse back to oldest-first for display.
+            // (Ascending + limit returned the OLDEST page, so in a chat
+            // with more than [limit] messages the new ones never loaded.)
             val rows = client.from("pingchat_messages").select {
                 filter { eq("conversation_id", conversationId) }
-                order("created_at", Order.ASCENDING)
+                order("created_at", Order.DESCENDING)
                 limit(limit.toLong())
             }.decodeList<ChatMessage>()
-            MediaUrls.resolveMessages(rows)
+            MediaUrls.resolveMessages(rows.reversed())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
+    /** One page of messages OLDER than [beforeCreatedAt] (the oldest
+     *  loaded message's created_at), oldest first — the "scroll up to
+     *  load older" page behind [loadMessages]. Empty when there is
+     *  nothing older (or on error, same as [loadMessages]). */
+    suspend fun loadOlderMessages(
+        conversationId: String,
+        beforeCreatedAt: String,
+        limit: Int = 200
+    ): List<ChatMessage> {
+        return try {
+            val rows = client.from("pingchat_messages").select {
+                filter {
+                    eq("conversation_id", conversationId)
+                    lt("created_at", beforeCreatedAt)
+                }
+                order("created_at", Order.DESCENDING)
+                limit(limit.toLong())
+            }.decodeList<ChatMessage>()
+            MediaUrls.resolveMessages(rows.reversed())
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             emptyList()
         }
@@ -381,6 +435,8 @@ class ChatRepository {
                 filter { eq("id", other.userId) }
             }.decodeSingleOrNull<Profile>()
             profile to other.lastReadAt
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             null to null
         }
@@ -396,6 +452,8 @@ class ChatRepository {
             client.from("pingchat_message_reactions").select {
                 filter { isIn("message_id", messageIds) }
             }.decodeList<Reaction>().groupBy { it.messageId }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             emptyMap()
         }
@@ -431,6 +489,8 @@ class ChatRepository {
                 updateConversationPreview(conversationId, body, "text", sent.id, me)
             }
             sent
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             null
         }
@@ -461,6 +521,8 @@ class ChatRepository {
                 }
             }
             true
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             // read markers are best-effort
             false
@@ -491,6 +553,8 @@ class ChatRepository {
             }
             val url = MediaUrls.signedUrl("chat-photos", path) ?: return null
             insertMediaMessage(conversationId, me, "photo", url, path)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             null
         }
@@ -508,6 +572,8 @@ class ChatRepository {
             }
             val url = MediaUrls.signedUrl("voice-messages", path) ?: return null
             insertMediaMessage(conversationId, me, "voice", url, path)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             null
         }
@@ -541,6 +607,8 @@ class ChatRepository {
                 )
             }
             sent
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             null
         }
@@ -563,6 +631,8 @@ class ChatRepository {
             }) {
                 filter { eq("id", conversationId) }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             // preview is best-effort; the message itself is already saved
         }
@@ -573,6 +643,8 @@ class ChatRepository {
     suspend fun deleteMedia(bucket: String, path: String) {
         try {
             client.storage.from(bucket).delete(path)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             // cleanup is best-effort; the row is already gone
         }
@@ -627,6 +699,8 @@ class ChatRepository {
             val ageSeconds = Duration.between(createdAt, Instant.now()).seconds
             if (ageSeconds < -300 || ageSeconds > 120) return
             privacyRepo.setConversationAutoDelete(conversationId, default)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             // best-effort: opening the chat matters, the timer does not
         }
@@ -638,6 +712,8 @@ class ChatRepository {
                 "pingchat_delete_message_for_me",
                 buildJsonObject { put("p_message_id", messageId) }
             ).decodeAs<Boolean>()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             false
         }
@@ -651,6 +727,8 @@ class ChatRepository {
                 "pingchat_delete_message_for_everyone",
                 buildJsonObject { put("p_message_id", messageId) }
             ).decodeAs<String?>()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             throw e
         }
@@ -715,9 +793,13 @@ class ChatRepository {
     }
 
     /** Typing channel for one open chat (cached, subscribed once).
-     *  C6 (2026-12-05): private, participants only (same as room). */
+     *  Private topic `conv-<conversation_id>` (2026-12-11, shared
+     *  with the web client — see RealtimeTopics): realtime.messages
+     *  policies allow only conversation participants to send/receive.
+     *  Until those policies are applied on the server the join is
+     *  refused and typing simply does not show (best-effort). */
     private suspend fun typingChannel(conversationId: String): RealtimeChannel {
-        val name = "typing:$conversationId"
+        val name = RealtimeTopics.conversation(conversationId)
         val channel = RealtimeChannels.get(name) {
             client.realtime.channel(name) { isPrivate = true }
         }
@@ -730,6 +812,8 @@ class ChatRepository {
         val scope = this
         val channel = try {
             roomChannel(conversationId)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             close(e)
             return@callbackFlow
@@ -761,6 +845,8 @@ class ChatRepository {
         val scope = this
         val channel = try {
             roomChannel(conversationId)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             close(e)
             return@callbackFlow
@@ -788,6 +874,8 @@ class ChatRepository {
         val scope = this
         val channel = try {
             typingChannel(conversationId)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             close(e)
             return@callbackFlow
@@ -804,6 +892,8 @@ class ChatRepository {
         val scope = this
         val channel = try {
             typingChannel(conversationId)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             close(e)
             return@callbackFlow
@@ -818,6 +908,8 @@ class ChatRepository {
     suspend fun sendTyping(conversationId: String, payload: TypingPayload) {
         try {
             typingChannel(conversationId).broadcast("typing", payload)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             // typing is best-effort
         }
@@ -827,6 +919,8 @@ class ChatRepository {
     suspend fun sendTypingStop(conversationId: String, payload: TypingPayload) {
         try {
             typingChannel(conversationId).broadcast("typing-stop", payload)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             // typing is best-effort
         }
@@ -835,7 +929,9 @@ class ChatRepository {
     // ---------- presence (who is online) + global feed (SessionManager) ----------
 
     /**
-     * The "online" presence channel. Presence key = user id (same as the web app).
+     * The `presence-global` presence channel (private, any signed-in
+     * user — see RealtimeTopics). Presence key = user id (same as the
+     * web app).
      *
      * Creation only — this does NOT subscribe. The presence listener must be
      * attached BEFORE subscribing (see SessionManager.startPresence): the
@@ -845,8 +941,8 @@ class ChatRepository {
      * [subscribePresence], after the collector is running.
      */
     suspend fun presenceChannel(myId: String): RealtimeChannel {
-        return RealtimeChannels.get("online") {
-            client.realtime.channel("online") {
+        return RealtimeChannels.get(RealtimeTopics.PRESENCE) {
+            client.realtime.channel(RealtimeTopics.PRESENCE) {
                 presence { key = myId }
                 // C6 (2026-12-05): private channel — any authenticated
                 // user may join; per-peer visibility stays UI-enforced.
@@ -856,12 +952,12 @@ class ChatRepository {
     }
 
     /**
-     * Subscribe the "online" channel (blocks until SUBSCRIBED, 10s cap in
+     * Subscribe the presence channel (blocks until SUBSCRIBED, 10s cap in
      * RealtimeChannels). Call only AFTER the presenceFlow collector is
      * attached — never before.
      */
     suspend fun subscribePresence() {
-        RealtimeChannels.ensureSubscribed("online", block = true)
+        RealtimeChannels.ensureSubscribed(RealtimeTopics.PRESENCE, block = true)
     }
 
     /** Emits (joinedUserIds, leftUserIds) on every presence change. */
@@ -873,6 +969,8 @@ class ChatRepository {
     suspend fun trackPresence(channel: RealtimeChannel, state: PresenceState) {
         try {
             channel.track(state)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             // best-effort
         }

@@ -1,6 +1,7 @@
 package com.mdhasibulislam.pingchat.data
 
 import io.github.jan.supabase.storage.storage
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlin.time.Duration.Companion.seconds
@@ -65,6 +66,8 @@ object MediaUrls {
                 )
             }
             url
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             null
         }
@@ -75,6 +78,8 @@ object MediaUrls {
         if (path.isBlank()) return null
         return try {
             Supabase.client.storage.from(bucket).createSignedUrl(path, ttlSeconds.seconds)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             null
         }

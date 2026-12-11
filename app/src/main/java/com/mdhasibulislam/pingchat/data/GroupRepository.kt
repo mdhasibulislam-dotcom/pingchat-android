@@ -10,6 +10,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.coroutines.CancellationException
 
 /**
  * Group chats (v3.1.0, worker E).
@@ -78,6 +79,8 @@ class GroupRepository {
                 this.contentType = ContentType.parse(mime)
             }
             client.storage.from("avatars").publicUrl(path)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             null
         }
@@ -107,6 +110,8 @@ class GroupRepository {
             val members = parts.map { GroupMember(it, profiles[it.userId]) }
             val myRole = parts.firstOrNull { it.userId == me }?.role ?: return null
             GroupInfo(convResolved, members, myRole, me)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             null
         }
@@ -124,6 +129,8 @@ class GroupRepository {
                 "pingchat_is_group_admin",
                 buildJsonObject { put("p_conversation_id", conversationId) }
             ).decodeAs<Boolean>()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             false
         }
@@ -199,6 +206,8 @@ class GroupRepository {
         val members = loadMembers(conversationId).map { it.participant.userId }.toSet()
         val friends = try {
             FriendsRepository().loadFriends()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             emptyList()
         }

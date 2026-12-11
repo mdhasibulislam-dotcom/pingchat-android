@@ -59,7 +59,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -81,6 +81,7 @@ import com.mdhasibulislam.pingchat.ui.components.AvatarSize
 import com.mdhasibulislam.pingchat.ui.theme.Emerald
 import com.mdhasibulislam.pingchat.ui.theme.pingChatColors
 import com.mdhasibulislam.pingchat.ui.viewmodel.ProfileViewModel
+import kotlinx.coroutines.CancellationException
 
 /** About presets (tap one to fill the About field). */
 private val AboutPresets = listOf(
@@ -147,13 +148,13 @@ private val PrivateExplainerLines = listOf(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EditProfileScreen(viewModel: ProfileViewModel, onBack: () -> Unit) {
-    val profile by viewModel.profile.collectAsState()
-    val user by viewModel.user.collectAsState()
-    val saving by viewModel.saving.collectAsState()
-    val uploading by viewModel.uploading.collectAsState()
-    val uploadingCover by viewModel.uploadingCover.collectAsState()
-    val error by viewModel.error.collectAsState()
-    val info by viewModel.info.collectAsState()
+    val profile by viewModel.profile.collectAsStateWithLifecycle()
+    val user by viewModel.user.collectAsStateWithLifecycle()
+    val saving by viewModel.saving.collectAsStateWithLifecycle()
+    val uploading by viewModel.uploading.collectAsStateWithLifecycle()
+    val uploadingCover by viewModel.uploadingCover.collectAsStateWithLifecycle()
+    val error by viewModel.error.collectAsStateWithLifecycle()
+    val info by viewModel.info.collectAsStateWithLifecycle()
     val colors = pingChatColors
     val context = LocalContext.current
     // Plain boolean flag only (no Compose state inside Prefs for this
@@ -182,6 +183,8 @@ fun EditProfileScreen(viewModel: ProfileViewModel, onBack: () -> Unit) {
         if (uri == null) return null
         val bytes = try {
             context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             null
         } ?: return null

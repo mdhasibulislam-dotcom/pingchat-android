@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mdhasibulislam.pingchat.data.CallHistoryItem
 import com.mdhasibulislam.pingchat.data.CallRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -43,6 +44,8 @@ class CallHistoryViewModel : ViewModel() {
             try {
                 repo.deleteCallHistory(item.row.id)
                 _history.value = _history.value.filter { it.row.id != item.row.id }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 // keep the row visible; the delete simply did not happen
             }

@@ -4,6 +4,7 @@ import com.mdhasibulislam.pingchat.BuildConfig
 import io.github.jan.supabase.postgrest.from
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.coroutines.CancellationException
 
 /**
  * R1 version gate (v3.2.8): minimum-version force update, so builds
@@ -67,6 +68,8 @@ object AppVersionGate {
                 minVersionCode = minVersion,
                 updateUrl = updateUrl
             )
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             // Fail open (see KDoc): a gate that cannot be read never blocks.
             GateResult(blocked = false, minVersionCode = 0, updateUrl = null)

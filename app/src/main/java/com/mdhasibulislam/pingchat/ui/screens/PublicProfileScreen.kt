@@ -93,6 +93,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlinx.coroutines.CancellationException
 
 /**
  * Public profile (v3.2.0 restyle — same mockup visual style as the own
@@ -134,6 +135,8 @@ fun parseThemeColor(hex: String?): Color? {
     if (hex.isNullOrBlank()) return null
     return try {
         Color(("FF" + hex.removePrefix("#")).toLong(16))
+    } catch (e: CancellationException) {
+        throw e
     } catch (_: Exception) {
         null
     }
@@ -187,6 +190,8 @@ private fun qrBitmap(text: String, size: Int = 512): Bitmap? {
             }
         }
         bitmap
+    } catch (e: CancellationException) {
+        throw e
     } catch (_: Exception) {
         null
     }
@@ -263,6 +268,8 @@ fun PublicProfileScreen(
         val fixed = if (url.startsWith("http://") || url.startsWith("https://")) url else "https://$url"
         try {
             context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(fixed)))
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             // invalid URL — ignore the tap
         }

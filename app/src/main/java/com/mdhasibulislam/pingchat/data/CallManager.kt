@@ -9,6 +9,7 @@ import android.media.Ringtone
 import android.media.RingtoneManager
 import android.os.Build
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -21,6 +22,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
+import org.webrtc.AudioSource
 import org.webrtc.AudioTrack
 import kotlin.coroutines.resume
 import org.webrtc.Camera1Enumerator
@@ -47,8 +49,8 @@ import java.util.UUID
 
 /**
  * Real audio/video calls: WebRTC peer connection + Realtime Broadcast
- * signaling (v3.0.0 — per-call channels call:<callId> since v3.2.8 R1,
- * replacing the calls:<userId> topic). One call at a time, app-wide:
+ * signaling (v3.0.0 — private per-user topics `user-<uid>` since
+ * 2026-12-11, see RealtimeTopics). One call at a time, app-wide:
  * the incoming-call dialog and the in-call screen are rendered from
  * MainScreen, whatever tab the user is on.
  *
@@ -92,9 +94,11 @@ object CallManager {
     // ---------- setup ----------
 
     private var appContext: Context? = null
-    private var myId: String? = null
+    // @Volatile: these are written on the UI/main thread (start/stop)
+    // and read from the signaling scope and WebRTC callback threads.
+    @Volatile private var myId: String? = null
     private var ringtoneEnabled = true
-    private var started = false
+    @Volatile private var started = false
 
     private val signalJobs = mutableListOf<Job>()
     private val callSignalJobs = mutableListOf<Job>()
@@ -107,13 +111,14 @@ object CallManager {
     private var peerConnection: PeerConnection? = null
     private var capturer: CameraVideoCapturer? = null
     private var videoSource: VideoSource? = null
+    private var audioSource: AudioSource? = null
     private var localAudioTrack: AudioTrack? = null
     private var localVideoTrackObj: VideoTrack? = null
     private var ringtone: Ringtone? = null
     private var audioManager: AudioManager? = null
 
-    private var currentCallId: String? = null
-    private var currentPeerId: String? = null
+    @Volatile private var currentCallId: String? = null
+    @Volatile private var currentPeerId: String? = null
     private var currentKind: String? = null
     private var currentConversationId: String? = null
     private var currentDirection: String? = null
@@ -135,8 +140,14 @@ object CallManager {
         appContext = context.applicationContext
         myId = userId
         ringtoneEnabled = prefs.ringtoneEnabled
-        signalJobs += scope.launch { repo.incomingOfferFlow().collect { onOffer(it) } }
-        signalJobs += scope.launch { repo.incomingCancelFlow().collect { onCancel(it) } }
+        // Job lists are mutated from both the UI thread (start/stop)
+        // and the signaling scope (attach/detach) — guard every access.
+        val offerJob = scope.launch { repo.incomingOfferFlow().collect { onOffer(it) } }
+        val cancelJob = scope.launch { repo.incomingCancelFlow().collect { onCancel(it) } }
+        synchronized(signalJobs) {
+            signalJobs += offerJob
+            signalJobs += cancelJob
+        }
     }
 
     /** End any call and stop listening (sign-out). Suspends until the
@@ -157,19 +168,31 @@ object CallManager {
                 try {
                     repo.sendCallEnd(callId, "ended")
                     repo.markEnded(callId, duration)
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                 }
             }
         }
         try {
             repo.closeChannels()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
         }
         started = false
-        signalJobs.forEach { it.cancel() }
-        signalJobs.clear()
-        callSignalJobs.forEach { it.cancel() }
-        callSignalJobs.clear()
+        val jobs = synchronized(signalJobs) {
+            val copy = signalJobs.toList()
+            signalJobs.clear()
+            copy
+        }
+        jobs.forEach { it.cancel() }
+        val callJobs = synchronized(callSignalJobs) {
+            val copy = callSignalJobs.toList()
+            callSignalJobs.clear()
+            copy
+        }
+        callJobs.forEach { it.cancel() }
         noAnswerJob?.cancel()
         timerJob?.cancel()
         stopRingtone()
@@ -188,16 +211,22 @@ object CallManager {
         if (listenersCallId == callId) return
         detachCallListeners()
         listenersCallId = callId
+        val jobs = mutableListOf<Job>()
         if (outgoing) {
-            callSignalJobs += scope.launch { repo.answerFlow(callId).collect { onAnswer(it) } }
+            jobs += scope.launch { repo.answerFlow(callId).collect { onAnswer(it) } }
         }
-        callSignalJobs += scope.launch { repo.candidatesFlow(callId).collect { onCandidate(it) } }
-        callSignalJobs += scope.launch { repo.callStatusFlow(callId).collect { onCallStatus(it) } }
+        jobs += scope.launch { repo.candidatesFlow(callId).collect { onCandidate(it) } }
+        jobs += scope.launch { repo.callStatusFlow(callId).collect { onCallStatus(it) } }
+        synchronized(callSignalJobs) { callSignalJobs += jobs }
     }
 
     private fun detachCallListeners() {
-        callSignalJobs.forEach { it.cancel() }
-        callSignalJobs.clear()
+        val jobs = synchronized(callSignalJobs) {
+            val copy = callSignalJobs.toList()
+            callSignalJobs.clear()
+            copy
+        }
+        jobs.forEach { it.cancel() }
         listenersCallId = null
     }
 
@@ -220,6 +249,8 @@ object CallManager {
         // A timeout fails OPEN, exactly like a check failure.
         val allowed = try {
             withTimeoutOrNull(10_000) { privacyRepo.canCallUser(peer.id) } ?: true
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             true // on a check failure, do not block the call
         }
@@ -335,6 +366,8 @@ object CallManager {
             if (_session.value != null) return@launch
             val offer = try {
                 repo.loadRingingOffer(callId)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 null
             } ?: return@launch
@@ -359,6 +392,8 @@ object CallManager {
             // still ringing with an offer SDP inside the 30s window.
             val verified = try {
                 repo.loadRingingOffer(payload.callId)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 null
             }
@@ -387,6 +422,8 @@ object CallManager {
             // must not leave a ringing call unanswered forever.
             val allowed = try {
                 withTimeoutOrNull(10_000) { privacyRepo.canReceiveCallFrom(payload.from.id) } ?: true
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 true // on a check failure, let the call ring
             }
@@ -417,7 +454,7 @@ object CallManager {
             // never learned the caller's (relay) addresses and media
             // could never connect. attachCallListeners is idempotent per
             // callId, so the acceptCall attach below is a harmless no-op.
-            scope.launch { repo.markCallRowReady(payload.callId) }
+            scope.launch { repo.markCallRowReady(payload.callId, payload.from.id) }
             attachCallListeners(payload.callId, outgoing = false)
             _incoming.value = IncomingCall(
                 callId = payload.callId,
@@ -565,6 +602,8 @@ object CallManager {
         // instead (the caller sees it as declined).
         val answerSent = try {
             repo.sendAnswer(inc.callId, SdpJson(answer.type.canonicalForm(), answer.description))
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             false
         }
@@ -649,6 +688,8 @@ object CallManager {
         if (pc != null && pc.remoteDescription != null) {
             try {
                 pc.addIceCandidate(cand)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
             }
         } else {
@@ -668,6 +709,8 @@ object CallManager {
         queued.forEach { cand ->
             try {
                 pc.addIceCandidate(IceCandidate(cand.sdpMid, cand.sdpMLineIndex, cand.candidate))
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
             }
         }
@@ -758,6 +801,8 @@ object CallManager {
     fun switchCamera() {
         try {
             capturer?.switchCamera(null)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
         }
     }
@@ -781,16 +826,26 @@ object CallManager {
     /** Mic (+ camera for video): local tracks the peer will receive. */
     private fun createLocalTracks(kind: String, context: Context): Boolean {
         val f = factory ?: return false
-        val audioSource = f.createAudioSource(MediaConstraints())
-        localAudioTrack = f.createAudioTrack("ARDAMSa0", audioSource)
+        // Kept in a field so stopLocalTracks can dispose it — a local
+        // val here leaked the native audio source on every call.
+        val newAudioSource = f.createAudioSource(MediaConstraints())
+        audioSource = newAudioSource
+        localAudioTrack = f.createAudioTrack("ARDAMSa0", newAudioSource)
         if (kind == "video") {
-            val egl = eglBase ?: return false
+            val egl = eglBase ?: run {
+                stopLocalTracks()
+                return false
+            }
             val source = f.createVideoSource(false)
             if (!startVideoCapture(context, source, egl.eglBaseContext)) {
                 try {
                     source.dispose()
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                 }
+                // Do not leak the audio track/source on a failed start.
+                stopLocalTracks()
                 return false
             }
             videoSource = source
@@ -837,12 +892,16 @@ object CallManager {
         for (enumerator in enumerators) {
             val names = try {
                 enumerator.deviceNames
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 emptyArray()
             }
             val front = names.firstOrNull {
                 try {
                     enumerator.isFrontFacing(it)
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     false
                 }
@@ -850,6 +909,8 @@ object CallManager {
             for ((width, height, fps) in resolutions) {
                 val cap = try {
                     enumerator.createCapturer(front, handler)
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     null
                 } as? CameraVideoCapturer ?: continue
@@ -862,9 +923,13 @@ object CallManager {
                     cap.startCapture(width, height, fps)
                     capturer = cap
                     return true
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     try {
                         cap.dispose()
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (_: Exception) {
                     }
                 }
@@ -991,7 +1056,13 @@ object CallManager {
         }
     }
 
-    /** Local teardown only (remote side ended/declined, or an error). */
+    /** Local teardown only (remote side ended/declined, or an error).
+     *  @Synchronized: teardown can be triggered from the UI thread
+     *  (hang up), the signaling scope (remote ended) and WebRTC
+     *  callbacks (camera error) at the same time — without the lock
+     *  two teardowns could both see the session and double-record
+     *  history / double-dispose tracks. */
+    @Synchronized
     private fun endCallInternal(message: String?) {
         // M9: the foreground service ends with the call.
         stopCallService()
@@ -1025,6 +1096,8 @@ object CallManager {
         if (callId != null) repo.clearCall(callId)
         try {
             peerConnection?.close()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
         }
         peerConnection = null
@@ -1048,24 +1121,47 @@ object CallManager {
     private fun stopLocalTracks() {
         try {
             capturer?.stopCapture()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
         }
         try {
             capturer?.dispose()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
         }
         capturer = null
+        // Tracks before their sources: a track must not outlive the
+        // source it was created from.
+        try {
+            localVideoTrackObj?.dispose()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+        }
+        localVideoTrackObj = null
         try {
             videoSource?.dispose()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
         }
         videoSource = null
         try {
             localAudioTrack?.dispose()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
         }
         localAudioTrack = null
-        localVideoTrackObj = null
+        try {
+            audioSource?.dispose()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+        }
+        audioSource = null
     }
 
     private fun clearCurrent() {
@@ -1097,6 +1193,8 @@ object CallManager {
                 putExtra(CallForegroundService.EXTRA_KIND, kind)
             }
             ContextCompat.startForegroundService(context, intent)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
         }
     }
@@ -1109,6 +1207,8 @@ object CallManager {
                 action = CallForegroundService.ACTION_STOP
             }
             context.startService(intent)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
         }
     }
@@ -1160,6 +1260,8 @@ object CallManager {
             val rt = RingtoneManager.getRingtone(context, uri)
             rt.play()
             ringtone = rt
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             // ringtone is best-effort
         }
@@ -1168,6 +1270,8 @@ object CallManager {
     private fun stopRingtone() {
         try {
             ringtone?.stop()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
         }
         ringtone = null
@@ -1180,6 +1284,8 @@ object CallManager {
             audioManager = am
             am.mode = AudioManager.MODE_IN_COMMUNICATION
             am.isSpeakerphoneOn = kind == "video"
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
         }
     }
@@ -1190,6 +1296,8 @@ object CallManager {
                 it.mode = AudioManager.MODE_NORMAL
                 it.isSpeakerphoneOn = false
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
         }
         audioManager = null

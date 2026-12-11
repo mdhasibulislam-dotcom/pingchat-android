@@ -45,6 +45,7 @@ import com.mdhasibulislam.pingchat.data.AuthRepository
 import com.mdhasibulislam.pingchat.ui.theme.Emerald
 import com.mdhasibulislam.pingchat.ui.theme.EmeraldSoft
 import com.mdhasibulislam.pingchat.ui.theme.pingChatColors
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 /**
@@ -197,6 +198,8 @@ fun ChangePasswordScreen(onBack: () -> Unit) {
                                     newPassword = ""
                                     confirmPassword = ""
                                     done = true
+                                } catch (e: CancellationException) {
+                                    throw e
                                 } catch (e: Exception) {
                                     error = AuthRepository.friendlyError(e)
                                 } finally {

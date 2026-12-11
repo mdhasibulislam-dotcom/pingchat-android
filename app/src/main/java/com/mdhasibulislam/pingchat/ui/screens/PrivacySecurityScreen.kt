@@ -82,6 +82,7 @@ import com.mdhasibulislam.pingchat.ui.components.Avatar
 import com.mdhasibulislam.pingchat.ui.components.AvatarSize
 import com.mdhasibulislam.pingchat.ui.theme.Emerald
 import com.mdhasibulislam.pingchat.ui.theme.pingChatColors
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -177,6 +178,8 @@ fun PrivacySecurityScreen(
                 devices = repo.loadDevices()
                 blockedUsers = repo.loadBlockedUsers()
                 mfaEnabled = authRepo.isMfaEnabled()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 error = "Could not load your privacy settings. Check your connection and try again."
             } finally {
@@ -203,6 +206,8 @@ fun PrivacySecurityScreen(
             error = null
             try {
                 settings = patch()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 error = "Could not save that setting. Check your connection and try again."
             } finally {
@@ -298,6 +303,8 @@ fun PrivacySecurityScreen(
                                     try {
                                         repo.logoutDevice(device.deviceId)
                                         devices = repo.loadDevices()
+                                    } catch (e: CancellationException) {
+                                        throw e
                                     } catch (e: Exception) {
                                         error = "Could not log out that device. Try again."
                                     }
@@ -485,6 +492,8 @@ fun PrivacySecurityScreen(
                                             authRepo.resendEmailChangeConfirmation(pending)
                                             emailInfo = "Confirmation email re-sent to $pending."
                                             resendCooldown = 60
+                                        } catch (e: CancellationException) {
+                                            throw e
                                         } catch (e: Exception) {
                                             emailInfo = AuthRepository.friendlyError(e)
                                         } finally {
@@ -530,6 +539,8 @@ fun PrivacySecurityScreen(
                                     try {
                                         repo.logoutDevice(device.deviceId)
                                         devices = repo.loadDevices()
+                                    } catch (e: CancellationException) {
+                                        throw e
                                     } catch (e: Exception) {
                                         error = "Could not log out that device. Try again."
                                     }
@@ -580,6 +591,8 @@ fun PrivacySecurityScreen(
                                             try {
                                                 repo.unblockUser(profile.id)
                                                 blockedUsers = repo.loadBlockedUsers()
+                                            } catch (e: CancellationException) {
+                                                throw e
                                             } catch (e: Exception) {
                                                 error = "Could not unblock. Try again."
                                             }
@@ -837,6 +850,8 @@ fun PrivacySecurityScreen(
                             } else {
                                 "Email change requested for $next — check that inbox for the confirmation link."
                             }
+                        } catch (e: CancellationException) {
+                            throw e
                         } catch (e: Exception) {
                             emailError = AuthRepository.friendlyError(e)
                         }

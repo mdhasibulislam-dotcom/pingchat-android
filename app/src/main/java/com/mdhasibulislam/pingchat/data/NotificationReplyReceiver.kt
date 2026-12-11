@@ -7,6 +7,7 @@ import android.content.Intent
 import androidx.core.app.RemoteInput
 import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.postgrest.from
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -46,6 +47,8 @@ class NotificationReplyReceiver : BroadcastReceiver() {
                         as NotificationManager
                     manager.cancel(notificationId)
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 // Leave the notification up; the user can retry from the app.
             } finally {
@@ -54,7 +57,7 @@ class NotificationReplyReceiver : BroadcastReceiver() {
         }
     }
 
-    /** WhatsApp-style push back to the peer (best-effort — the message is already sent). */
+    /** WhatsApp-style push back to the other participant(s) (best-effort — the message is already sent). */
     private suspend fun notifyPeer(conversationId: String, text: String) {
         try {
             val client = Supabase.client
@@ -62,17 +65,33 @@ class NotificationReplyReceiver : BroadcastReceiver() {
             val parts = client.from("pingchat_conversation_participants").select {
                 filter { eq("conversation_id", conversationId) }
             }.decodeList<Participant>()
-            val peerId = parts.firstOrNull { it.userId != me }?.userId ?: return
+            // Every OTHER participant gets the push — in a group that is
+            // all members, not just the first one (mirrors
+            // ChatViewModel.notifyPeer).
+            val recipientIds = parts.map { it.userId }.filter { it != me }.distinct()
+            if (recipientIds.isEmpty()) return
             val myProfile = client.from("pingchat_profiles_public").select {
                 filter { eq("id", me) }
             }.decodeSingleOrNull<Profile>()
             val myName = myProfile?.fullName?.ifBlank { null }
                 ?: myProfile?.username?.ifBlank { null }
                 ?: "PingChat"
-            PushSender.sendPush(
-                peerId, myName, text,
-                mapOf("type" to "message", "conversationId" to conversationId)
-            )
+            // Group title matches the in-app send path: "Name in Group".
+            val conv = ChatRepository().loadConversation(conversationId)
+            val title = if (conv?.isGroup == true) {
+                val groupName = conv.groupName?.takeIf { it.isNotBlank() } ?: "Group"
+                "$myName in $groupName"
+            } else {
+                myName
+            }
+            for (recipientId in recipientIds) {
+                PushSender.sendPush(
+                    recipientId, title, text,
+                    mapOf("type" to "message", "conversationId" to conversationId)
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             // Best-effort only.
         }
