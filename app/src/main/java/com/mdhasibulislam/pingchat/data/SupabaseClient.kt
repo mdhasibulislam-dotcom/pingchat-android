@@ -9,6 +9,7 @@ import io.github.jan.supabase.createSupabaseClient
 import io.github.jan.supabase.postgrest.Postgrest
 import io.github.jan.supabase.realtime.Realtime
 import io.github.jan.supabase.realtime.RealtimeChannel
+import io.github.jan.supabase.realtime.realtime
 import io.github.jan.supabase.serializer.KotlinXSerializer
 import io.github.jan.supabase.storage.Storage
 import java.time.Instant
@@ -109,6 +110,26 @@ object Supabase {
         }
     }
 
+    /**
+     * Hand the current session JWT to Realtime (setAuth) so the
+     * realtime.messages authorization policies can identify this user
+     * on PRIVATE channels (auth.uid() in the policy). Called before
+     * every channel join (RealtimeChannels.ensureSubscribed) and on
+     * sign-in (SessionManager), so a refreshed token is picked up too.
+     * Best-effort: with no session the token is cleared (null), and a
+     * failure here must not crash the caller — the join itself will
+     * then fail visibly instead of silently joining as anon.
+     */
+    suspend fun refreshRealtimeAuth() {
+        try {
+            client.realtime.setAuth(client.auth.currentAccessTokenOrNull())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // best-effort; see KDoc
+        }
+    }
+
     /** This device's FCM token (null when Firebase Messaging has none yet). */
     suspend fun fcmToken(): String? {
         return try {
@@ -119,6 +140,31 @@ object Supabase {
             null
         }
     }
+}
+
+/**
+ * Private Realtime channel topics (2026-12-11, shared with the web
+ * client — do not rename one side only):
+ *  - call signaling TO a user:  `user-<uid>`   (only that user may
+ *    receive; the peer sends answer/ICE/end signals to this topic)
+ *  - typing in a conversation:  `conv-<conversation_id>` (participants
+ *    only, both directions)
+ *  - presence:                  `presence-global` (any signed-in user)
+ *
+ * SEQUENCING: these channels are joined with isPrivate = true, so
+ * they only work once the matching realtime.messages policies exist
+ * on the server. Apply the backend SQL (policies for exactly these
+ * topics) BEFORE or WITH the release that ships this client — until
+ * then private joins are refused and call signaling / typing /
+ * presence silently do not connect (the rest of the app, including
+ * message delivery over the feed channels, is unaffected). Turning
+ * OFF "Allow public access to channels" in the dashboard is the
+ * final enforcement step, after all clients use private channels.
+ */
+internal object RealtimeTopics {
+    fun user(userId: String): String = "user-$userId"
+    fun conversation(conversationId: String): String = "conv-$conversationId"
+    const val PRESENCE: String = "presence-global"
 }
 
 /**
@@ -140,6 +186,10 @@ internal object RealtimeChannels {
         val channel = mutex.withLock { channels[name] } ?: return
         val first = mutex.withLock { subscribed.add(name) }
         if (!first) return
+        // Private channels are authorized against realtime.messages
+        // policies using this JWT — set it BEFORE joining, every time
+        // (covers first sign-in, token refresh and re-joins alike).
+        Supabase.refreshRealtimeAuth()
         // v3.1.1: withTimeoutOrNull returns null on timeout WITHOUT
         // throwing, so the old code kept the name marked subscribed even
         // though the join never confirmed — the watch then sat on a

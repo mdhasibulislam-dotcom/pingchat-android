@@ -32,7 +32,7 @@ data class SessionUser(val uid: String, val email: String?)
  * and the global messages feed. Started once from MainActivity.
  *
  * Supabase version: GoTrue sessionStatus drives the session, presence is
- * the Realtime "online" channel (plus the pingchat_profiles.online column,
+ * the Realtime `presence-global` channel (plus the pingchat_profiles.online column,
  * flipped on app foreground / background), and the feed tick comes from
  * postgres-changes on pingchat_messages.
  */
@@ -189,6 +189,10 @@ object SessionManager {
                             }
                             _mfaChallengePending.value = needsMfa
                             _isLoggedIn.value = true
+                            // Private Realtime channels are authorized
+                            // with this JWT (realtime.messages policies);
+                            // hand it over on every sign-in / refresh.
+                            Supabase.refreshRealtimeAuth()
                             if (!needsMfa) {
                                 status.session.user?.let { onSignedIn(it) }
                             }
@@ -430,7 +434,7 @@ object SessionManager {
         }
     }
 
-    /** Live set of online user ids (Realtime presence on the "online" channel). */
+    /** Live set of online user ids (Realtime presence on `presence-global`). */
     private fun startPresence(user: UserInfo, name: String) {
         stopPresence()
         scope.launch {
@@ -483,7 +487,7 @@ object SessionManager {
         myPresenceState = null
         scope.launch {
             try {
-                chatRepo.dropChannel("online")
+                chatRepo.dropChannel(RealtimeTopics.PRESENCE)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
