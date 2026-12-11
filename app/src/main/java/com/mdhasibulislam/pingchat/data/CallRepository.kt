@@ -14,6 +14,7 @@ import io.github.jan.supabase.realtime.decodeRecordOrNull
 import io.github.jan.supabase.realtime.postgresChangeFlow
 import io.github.jan.supabase.realtime.realtime
 import java.time.Instant
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.filter
@@ -158,6 +159,8 @@ class CallRepository {
                     })
                 }
             ) { select() }.decodeSingleOrNull<CallRow>()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             null
         }
@@ -172,6 +175,8 @@ class CallRepository {
             }) {
                 filter { eq("id", callId) }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             // v3.2.3: never swallow this silently again — a failed status
             // update leaves the row "ringing", and the 10s sweep then
@@ -251,6 +256,8 @@ class CallRepository {
                     if (durationSeconds != null) put("duration_seconds", durationSeconds)
                 }
             )
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             // call history is best-effort
         }
@@ -271,6 +278,8 @@ class CallRepository {
                 }
                 limit(1)
             }.decodeList<CallHistoryRow>().isNotEmpty()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             // Check failed (e.g. offline): fall through to the insert, so
             // a missed call is never lost because of the guard itself.
@@ -287,6 +296,8 @@ class CallRepository {
                 order("created_at", Order.DESCENDING)
                 limit(100)
             }.decodeList<CallHistoryRow>()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             emptyList()
         }
@@ -299,6 +310,8 @@ class CallRepository {
             client.from("pingchat_profiles_public").select {
                 filter { isIn("id", ids.distinct()) }
             }.decodeList<Profile>().associateBy { it.id }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             emptyMap()
         }
@@ -314,6 +327,8 @@ class CallRepository {
                     eq("user_id", me)
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             throw e
         }
@@ -325,6 +340,8 @@ class CallRepository {
             client.from("pingchat_profiles_public").select {
                 filter { eq("id", userId) }
             }.decodeSingleOrNull<Profile>()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             null
         }
@@ -379,6 +396,8 @@ class CallRepository {
                     else -> return false
                 }
                 true
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 false
             }
@@ -409,6 +428,8 @@ class CallRepository {
             }) {
                 filter { eq("id", callId) }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
         }
         return sendToCall(callId, "call-answer", CallAnswerPayload(callId, answer, myPeerInfo()))
@@ -447,6 +468,8 @@ class CallRepository {
             }) {
                 filter { eq("id", callId) }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             // best-effort; markEnded/markDeclined also writes the status
         }
@@ -501,6 +524,8 @@ class CallRepository {
                 RealtimeChannels.get("calls-offers") {
                     client.realtime.channel("calls-offers") { isPrivate = true }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 null
             }
@@ -514,6 +539,8 @@ class CallRepository {
             }
             try {
                 RealtimeChannels.ensureSubscribed("calls-offers")
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
             }
             if (channel.status.value != RealtimeChannel.Status.SUBSCRIBED) {
@@ -533,6 +560,8 @@ class CallRepository {
                 ).collect {
                     sweepRingingOffers().forEach { emitOffer(it) }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 // collect ended (channel dropped) — loop re-subscribes
             }
@@ -590,6 +619,8 @@ class CallRepository {
                 )
             }
             offers
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             emptyList()
         }
@@ -627,6 +658,8 @@ class CallRepository {
                 kind = row.kind,
                 sdp = offer
             )
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             null
         }
@@ -652,6 +685,8 @@ class CallRepository {
                 RealtimeChannels.get("calls-status") {
                     client.realtime.channel("calls-status") { isPrivate = true }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 null
             }
@@ -667,6 +702,8 @@ class CallRepository {
             }
             try {
                 RealtimeChannels.ensureSubscribed("calls-status")
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
             }
             if (channel.status.value != RealtimeChannel.Status.SUBSCRIBED) {
@@ -686,6 +723,8 @@ class CallRepository {
                         )
                     )
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
             }
             delay(5_000)
@@ -706,6 +745,8 @@ class CallRepository {
                 channel.broadcastFlow<CallAnswerPayload>("call-answer")
                     .filter { it.callId == callId }
                     .collect { emit(it) }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
             }
             delay(3_000)
@@ -733,6 +774,8 @@ class CallRepository {
                 ).filter { (_, id) -> id == callId }
                     .map { (status, _) -> status }
                     .collect { emit(it) }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
             }
             delay(3_000)
@@ -755,6 +798,8 @@ class CallRepository {
                 channel.broadcastFlow<IceCandidatePayload>("ice-candidate")
                     .filter { it.callId == callId }
                     .collect { emit(it) }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
             }
             delay(3_000)

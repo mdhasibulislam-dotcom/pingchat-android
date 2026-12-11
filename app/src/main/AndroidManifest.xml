@@ -8,12 +8,10 @@
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <!-- M9 (2026-12-05): a call must survive in the background, ring
-         over the lock screen, and use a Bluetooth headset. These three
-         permissions are the manifest half — there is still NO foreground
-         service implementation behind them, so a call can still die
-         when the app is backgrounded; that service is a separate build
-         (see the report), not just these lines. -->
+    <!-- M9: a call must survive in the background, ring over the lock
+         screen, and use a Bluetooth headset. The foreground service
+         behind these permissions is CallForegroundService, declared
+         below and started/stopped by CallManager. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />

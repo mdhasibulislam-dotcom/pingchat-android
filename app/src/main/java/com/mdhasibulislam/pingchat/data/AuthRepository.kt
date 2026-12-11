@@ -15,6 +15,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import kotlinx.coroutines.CancellationException
 
 /** Authentication + profile bootstrap on Supabase Auth (GoTrue) + PostgREST. */
 class AuthRepository {
@@ -55,6 +56,8 @@ class AuthRepository {
                 "pingchat_email_for_username",
                 buildJsonObject { put("p_username", username) }
             ).decodeAs<String?>()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             // The RPC is missing (migration not run yet) — username login
             // cannot work until it is. Say so plainly instead of
@@ -196,6 +199,8 @@ class AuthRepository {
     suspend fun refreshCurrentUser() {
         try {
             auth.retrieveUserForCurrentSession(updateSession = true)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             // Offline or expired session — the cached user stays, and
             // the next open of Privacy & Security re-reads it anyway.
@@ -308,6 +313,8 @@ class AuthRepository {
             auth.mfa.retrieveFactorsForCurrentUser()
                 .filter { it.isVerified }
                 .map { MfaFactorInfo(it.id, it.friendlyName, it.factorType) }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             emptyList()
         }
@@ -317,6 +324,8 @@ class AuthRepository {
     fun isMfaEnabled(): Boolean {
         return try {
             auth.mfa.status.enabled
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             false
         }
@@ -334,6 +343,8 @@ class AuthRepository {
             val (current, next) = auth.mfa.getAuthenticatorAssuranceLevel()
             current == AuthenticatorAssuranceLevel.AAL1 &&
                 next == AuthenticatorAssuranceLevel.AAL2
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             false
         }
@@ -374,11 +385,15 @@ class AuthRepository {
                     filter { eq("id", uid) }
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             // sign-out must never fail on a best-effort write
         }
         try {
             auth.signOut()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             // ignore — local session is cleared anyway
         }
@@ -391,6 +406,8 @@ class AuthRepository {
                 "pingchat_is_username_available",
                 buildJsonObject { put("p_username", username) }
             ).decodeAs<Boolean>()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             false
         }
@@ -420,6 +437,8 @@ class AuthRepository {
                     ) {
                         filter { eq("id", user.id) }
                     }
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     return existing
                 }
@@ -448,6 +467,8 @@ class AuthRepository {
                     if (dateOfBirth != null) put("date_of_birth", dateOfBirth)
                 }
             )
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             // Insert failed (e.g. a race with another sign-in) — fall
             // through to the re-select below.

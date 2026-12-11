@@ -33,10 +33,12 @@ android {
         }
     }
 
-    // All debug builds share the committed app/debug.keystore, so every CI
-    // build is signed with the SAME key and installs as an update over the
-    // previous debug APK. (Without this, each GitHub runner generates its own
-    // debug key and Android refuses to install the new build over the old one.)
+    // All debug builds share one debug keystore, so every CI build is
+    // signed with the SAME key and installs as an update over the previous
+    // debug APK. (Without this, each GitHub runner generates its own debug
+    // key and Android refuses to install the new build over the old one.)
+    // The keystore file itself is NOT committed (it is git-ignored); CI
+    // restores it from the tracked, encrypted debug.keystore.enc.
     // This is a DEBUG key only — never use it for a Play Store release.
     signingConfigs {
         getByName("debug") {
@@ -160,6 +162,8 @@ dependencies {
     // on Maven Central (POM + AAR verified HTTP 200 for 144.7559.09).
     // Same org.webrtc.* API, so all standard WebRTC Android code works.
     implementation("io.github.webrtc-sdk:android:144.7559.09")
+
+    testImplementation("junit:junit:4.13.2")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
