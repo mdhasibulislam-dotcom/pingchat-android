@@ -11,6 +11,7 @@ import com.mdhasibulislam.pingchat.data.SessionManager
 import com.mdhasibulislam.pingchat.data.SocialLinks
 import com.mdhasibulislam.pingchat.data.Supabase
 import io.github.jan.supabase.postgrest.from
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -71,6 +72,8 @@ class ProfileViewModel : ViewModel() {
             try {
                 _viewCount.value = repo.profileViewCount(me)
                 _recentViewers.value = repo.loadRecentViewers(me)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 // visitors are best-effort (e.g. migration not run yet)
             }
@@ -81,6 +84,8 @@ class ProfileViewModel : ViewModel() {
         viewModelScope.launch {
             try {
                 _friendsCount.value = FriendsRepository().loadFriends().size
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 // stats are best-effort
             }
@@ -100,12 +105,16 @@ class ProfileViewModel : ViewModel() {
                                 if (m.kind == "voice") voice++
                             }
                         }
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
                         // one chat's messages are best-effort
                     }
                 }
                 _photosSent.value = photos
                 _voiceSent.value = voice
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 // stats are best-effort
             }
@@ -127,6 +136,8 @@ class ProfileViewModel : ViewModel() {
             _saving.value = true
             val updated = try {
                 repo.updateProfile(me, fullName.trim(), bio.trim().ifBlank { null }, phone.trim().ifBlank { null }, isPublic)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _error.value = AuthRepository.friendlyError(e)
                 null
@@ -169,6 +180,8 @@ class ProfileViewModel : ViewModel() {
                     socialLinks,
                     color
                 )
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _error.value = AuthRepository.friendlyError(e)
                 null
@@ -254,6 +267,8 @@ class ProfileViewModel : ViewModel() {
             _uploading.value = true
             val updated = try {
                 repo.clearAvatarUrl(me)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _error.value = AuthRepository.friendlyError(e)
                 null
@@ -278,6 +293,8 @@ class ProfileViewModel : ViewModel() {
             try {
                 authRepo.updatePassword(newPassword)
                 _info.value = "Password updated."
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _error.value = AuthRepository.friendlyError(e)
             }
@@ -315,6 +332,8 @@ class ProfileViewModel : ViewModel() {
                     }
                     _info.value = "Notifications turned off."
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 // best-effort — the toggle + display gate still apply
             }

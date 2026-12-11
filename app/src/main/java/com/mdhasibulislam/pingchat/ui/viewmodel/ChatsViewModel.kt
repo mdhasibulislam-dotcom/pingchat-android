@@ -83,6 +83,8 @@ class ChatsViewModel : ViewModel() {
                 // v3.1.1 (issue 5): ViewModel cleared — let the collector
                 // die cancelled instead of swallowing the cancellation.
                 throw e
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 // live refresh is best-effort
             }
@@ -112,6 +114,8 @@ class ChatsViewModel : ViewModel() {
                 // turned into an error message: its message
                 // ("StandaloneCoroutine was cancelled") used to leak into
                 // the red error line on the Chats screen.
+                throw e
+            } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 _error.value = AuthRepository.friendlyError(e)

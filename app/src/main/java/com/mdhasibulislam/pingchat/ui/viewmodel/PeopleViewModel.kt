@@ -13,6 +13,7 @@ import com.mdhasibulislam.pingchat.data.PrivacyRepository
 import com.mdhasibulislam.pingchat.data.ProfileRepository
 import com.mdhasibulislam.pingchat.data.PushSender
 import com.mdhasibulislam.pingchat.data.SessionManager
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -110,6 +111,8 @@ class PeopleViewModel : ViewModel() {
                 val bio = privacyRepo.canSeeBioOf(profile.id)
                 val lastSeen = privacyRepo.canSeeLastSeen(profile.id)
                 _visibility.value = bio to lastSeen
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 // Keep the fallback — privacy check is best-effort.
             }
@@ -121,11 +124,15 @@ class PeopleViewModel : ViewModel() {
         viewModelScope.launch {
             _mutualFriends.value = try {
                 profileRepo.loadMutualFriends(userId)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 emptyList()
             }
             _profileViewCount.value = try {
                 profileRepo.profileViewCount(userId)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 0L
             }
@@ -141,6 +148,8 @@ class PeopleViewModel : ViewModel() {
             try {
                 profileRepo.recordProfileView(userId)
                 _profileViewCount.value = profileRepo.profileViewCount(userId)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 // views are best-effort
             }
@@ -165,6 +174,8 @@ class PeopleViewModel : ViewModel() {
                 val conversationId = chatRepo.getOrCreateConversation(userId)
                 val err = CallManager.startCall(peer, kind, conversationId)
                 if (err != null) _error.value = err
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _error.value = AuthRepository.friendlyError(e)
             }
@@ -179,6 +190,8 @@ class PeopleViewModel : ViewModel() {
                     delay(300)
                     refresh()
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 // live badge is best-effort
             }
@@ -202,6 +215,8 @@ class PeopleViewModel : ViewModel() {
                 _statuses.value = statuses
                 recomputeSentRequests()
                 loadMutualCounts()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _error.value = AuthRepository.friendlyError(e)
             }
@@ -227,6 +242,8 @@ class PeopleViewModel : ViewModel() {
                 async {
                     id to try {
                         profileRepo.loadMutualFriends(id).size
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
                         0
                     }
@@ -246,6 +263,8 @@ class PeopleViewModel : ViewModel() {
                 _statuses.value = _statuses.value + (userId to FriendState.PENDING_OUT)
                 recomputeSentRequests()
                 notifyRecipient(userId)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _error.value = AuthRepository.friendlyError(e)
             }
@@ -288,6 +307,8 @@ class PeopleViewModel : ViewModel() {
                 repo.cancelFriendRequest(userId)
                 _statuses.value = _statuses.value + (userId to FriendState.NONE)
                 recomputeSentRequests()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _error.value = AuthRepository.friendlyError(e)
             }
@@ -305,6 +326,8 @@ class PeopleViewModel : ViewModel() {
                 _statuses.value = _statuses.value + (userId to FriendState.NONE)
                 _friends.value = _friends.value.filter { it.id != userId }
                 recomputeSentRequests()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _error.value = AuthRepository.friendlyError(e)
             }
@@ -323,12 +346,16 @@ class PeopleViewModel : ViewModel() {
                     // failure here must NEVER fail the accept itself.
                     try {
                         chatRepo.getOrCreateConversation(requesterId)
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
                         // Accept already succeeded; the chat appears on
                         // first message instead (openChat creates it).
                     }
                 }
                 refresh()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _error.value = AuthRepository.friendlyError(e)
             }
@@ -341,6 +368,8 @@ class PeopleViewModel : ViewModel() {
             try {
                 val conversationId = chatRepo.getOrCreateConversation(userId)
                 _openedConversation.value = conversationId
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _error.value = AuthRepository.friendlyError(e)
             }
